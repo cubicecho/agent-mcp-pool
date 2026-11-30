@@ -432,7 +432,7 @@ export interface ToolSummary {
   annotations?: ToolAnnotations;
 }
 
-/** One connected server as an operator sees it. */
+/** One configured server as an operator sees it, connected or not. */
 export interface McpServerState {
   id: string;
   /** The effective namespace — the row's `slug`, or its `id` when the row set none. */

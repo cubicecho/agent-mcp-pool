@@ -1,238 +1,90 @@
-# AGENTS.md — agent-mcp-pool
+# AGENTS.md
 
-`@cubicecho/agent-mcp-pool` is a pool of long-lived Model Context Protocol clients for an agent
-loop. A **server** is a row of configuration — a stdio command or an http url — that the pool
-reconciles against the clients actually running; its **tools** are offered to a model as
-`<slug>__<tool name>`; a **run** is one agent turn, optionally **scoped** to a subset of the
-servers. It is a library, not a service: nothing listens on a port, and the consumer owns the
-process and the rows.
-
-Read [`README.md`](README.md) first — it holds the design decisions this file only summarises.
-[`llms.txt`](llms.txt) is the generated index of the exports.
-
-Single package, no workspaces: `src/` (the library), `tests/` (Vitest, booting a real stdio MCP
-server out of `tests/fixtures/`), `scripts/` (the `prepare` guard and the `llms.txt` generator).
+`@cubicecho/agent-mcp-pool`: a pool of long-lived Model Context Protocol clients for an agent loop. It
+reconciles configured servers against the clients running, offers their tools to a model as
+`<slug>__<tool name>`, and holds each run to its scope. It is a library: nothing listens on a port, and
+the consumer owns the process and the rows.
 
 ## Commands
 
-```bash
-# Quality — run all four before every commit; CI fails otherwise
-npm run lint             # biome check .   (CI uses `npx biome ci .`)
-npm run format           # biome check --write .
-npm run typecheck        # tsc -p tsconfig.tests.json
-npm test                 # vitest run
-npm run coverage         # vitest run --coverage  (what CI runs; no threshold)
-
-# Build
-npm run build            # tsc -p tsconfig.build.json, then regenerates llms.txt
-npm run llms             # llms.txt on its own
-npm run llms:check       # fails if the committed llms.txt is stale
-```
-
-## Tech stack
-
-| Choice | Why |
+| | |
 | --- | --- |
-| **`@modelcontextprotocol/sdk` as a peer** | `client()` hands the consumer a real `Client`, so the SDK has to be *their* copy. Two copies in one process means two versions of the protocol and a type that does not match itself. |
-| **No `openai` dependency at all** | `tools()` returns a locally declared `ToolDefinition`, assignable to `OpenAI.ChatCompletionTool` because TypeScript is structural. As a required peer it cost a consumer that never calls a model 24MB for two erased type positions; `openai` stays a devDependency, and a test annotation holds the two shapes together. |
-| **Vitest over `node:test`** | The suites spawn real child processes and assert on what is left running afterwards; the `--coverage` integration is what found the untested http transport. |
-| **`.ts` import specifiers** | With `rewriteRelativeImportExtensions`, source imports resolve as written and are rewritten on build — no `.js` that means `.ts`. |
-| **A generated `llms.txt`** | A hand-written copy of an API surface drifts from the surface. CI fails on a diff rather than trusting anyone to remember. |
+| `npm ci` | installs what the lockfile says, then builds through `prepare` |
+| `npm run lint` | Biome, writing nothing; CI runs `npx biome ci .` |
+| `npm run format` | Biome, writing its fixes |
+| `npm run typecheck` | src and tests, then the browser entries with no Node types |
+| `npm test` | Vitest, one pass |
+| `npm run coverage` | the same with coverage; what CI runs, with no threshold |
+| `npm run build` | emits `dist/` |
+| `npm run llms` | writes `llms.txt` from `_agents/docs/` and the exports; gitignored |
+| `npm run docs:check` | page sizes, links, the README pointer, and what ships; run `llms` first |
 
-## Key conventions
+`prepack` runs `build` and `llms`, so the published `llms.txt` always matches.
 
-**Absent scope is every server; empty scope is none.** `tools`, `catalog` and `call` all take an
-optional set of ids, and the two cases must never collapse — "this agent has no servers linked"
-is a real and correct state, and collapsing it silently gives a scoped run the whole pool.
+## Stack
 
-**A wake is scoped and targeted.** The servers a name could have come from, inside the run's
-scope — not every idle one, and not every failed one. Refusing after the child is up refuses
-nothing that matters, and starting it tells the caller the server exists.
+Node >= 22, ESM only, strict TypeScript, Biome, Vitest. `@modelcontextprotocol/sdk` is a peer dependency
+and `undici` the only runtime one. `openai` is a dev dependency, for a type test.
 
-**Two arguments of the same type get named, not ordered.** `tools({ names, servers })` takes one
-object because the positional pair was two collections of strings, and transposing them answered
-with an empty array — indistinguishable from a run scoped to servers that offer nothing.
+## Layout
 
-**A qualified name is resolved whole, never split on `__`.** Names past 64 characters keep 57 of
-them plus a hash of the whole, so the split of a shortened name is a tool its server never had.
+Single package, no workspaces.
 
-**A wire name is what OpenAI accepts, not what MCP allows.** `[A-Za-z0-9_-]` only — a dot is legal
-in an MCP tool name and illegal in a `function.name`, and the API refuses the request rather than
-the tool, so one server's `fs.read` costs the model every other server's tools. The hash on a
-truncated name is of the name *before* the substitution, or `a.b` and `a_b` stop being distinguishable
-exactly when the hash is the only thing left distinguishing them.
+| Path | Holds |
+| --- | --- |
+| `src/pool.ts` | the pool: entries, the queue, the index, calls |
+| `src/options.ts`, `src/types.ts` | what the pool is told, and what it reports |
+| `src/hooks.ts`, `src/servers.ts` | the browser entries: hook rules and row rules |
+| `src/hook-runner.ts` | running hooks |
+| `src/transport.ts`, `src/dial.ts`, `src/listing.ts`, `src/probe.ts` | reaching a server |
+| `src/naming.ts`, `src/namespace.ts`, `src/search.ts` | tool names and ranking |
+| `src/arguments.ts`, `src/results.ts`, `src/result-cache.ts` | what goes into a call and what comes out |
+| `src/index.ts`, `src/testing/` | the root entry and the test entry |
+| `tests/` | Vitest, booting a real stdio MCP server out of `tests/fixtures/` |
+| `scripts/prepare.mjs` | the `prepare` guard; it ships, and npm runs it in consumers' trees |
+| `_agents/docs/` | pages for agents using the package; they ship with it |
 
-**Nothing is silently overwritten in the index.** Two rows with the same slug, or two tool names
-that substitute alike, get a deterministic winner — the lower id, the earlier listing — and the
-loser is left out of `tools()`, `catalog()` and `call()` alike, and logged once. Decided over
-every entry, not just the `ready` ones: a tie broken among those is a tie broken by the idle
-clock, so the name moves after a reap and moves back on the next call.
+## Always
 
-**A bad list is refused at save time, not by `sync()`.** `validateServers` exists because a
-duplicate id or a shared slug is invisible to `validateServerConfig` — one row cannot see it. It
-is not wired into `sync()` on purpose: rows are edited from a UI, and throwing on one bad row
-takes down every other server in the pool.
+- Run `npm run lint`, `npm run typecheck` and `npm test` before a commit, and `npm run llms` and
+  `npm run docs:check` after a docs change.
+- Update `_agents/docs/` with an API change. The README keeps the pitch, the install and one quick start,
+  with absolute links.
+- Make the first sentence of a doc comment stand alone, because `agent-docs llms` takes it verbatim as the
+  index entry for that export. Say *why* in the rest, tersely, with `@param` and `@returns` where the
+  signature does not already say it.
+- Read [`_agents/conventions.md`](_agents/conventions.md) before changing behaviour, and keep it true.
+- Keep "absent scope" and "empty scope" apart wherever a scope is read.
+- Dial a server only from inside the queue.
+- Prefer an LSP (definitions, references) over grep when navigating.
 
-**`tools()` and `catalog()` never connect a server. `call()` and `client()` do.** A cold server
-is listed off its last-known tools — what it had when it was reaped or stopped, or what
-`toolsCache` held — marked `stale`. The index holds those with no `client`, and a call wakes the
-one server that owns the name, after the scope and hidden refusals rather than before them.
+## Ask first
 
-**A reap keeps the list and a crash drops it.** `park` leaves `tools` in place and `onClose`
-clears them: an `error` row that still listed tools would read as a server that is down and
-offering them. And the index reads `ready` off the status, never off `entry.client`, because a
-parked entry is `idle` for the length of the close its client is still going through.
+- A new dependency, or a public API change.
+- Anything that moves what a tool is called, or the order of `tools()`: both reach a model's prompt cache.
 
-**`search()` ranks a tool by its own name, not its qualified one.** The qualified name carries the
-slug, and a slug scored as a name puts every tool of a server called `files` level with
-`read_file`. The server's slug and label are searched as their own, lightest field.
+## Never
 
-**`alwaysLoaded()` answers only names `tools()` would hand back.** `alwaysLoad` is an operator's
-list written against a server that can change under it; a name passed on unfiltered is one
-`tools()` skips and logs every turn.
+- Let a hook be a command. A hook is a tool call, never a command: rows are edited from UIs, and a command
+  would make editing the server list the same permission as running anything on the host.
+- Split a qualified name on `__`.
+- Import `node:` or the SDK at runtime from anything reachable from `src/hooks.ts` or `src/servers.ts`.
+- Call `agent-docs`, or anything else a consumer's install lacks, from `prepare` or `build`.
+- Hand-edit or commit `llms.txt` or `_agents/docs/exports/`, write the version in prose, or edit the
+  version or `CHANGELOG.md`; releases write those.
 
-**The result cache believes an annotation only where the row says to.** `readOnlyHint` or
-`idempotentHint`, *and* `trustAnnotations` on the row; a caller's `cache: true` cannot stand in for
-either, since a caller cannot vouch for a tool. The lookup sits after the scope and hidden
-refusals and after coercion, and anything that is not read-only clears its server's entries —
-before and after, since a read can land while the write is in flight. `toolSafety()` and
-`readsOnly()` read the annotations through the same `safetyOf`, so what is cached and what a host
-runs in parallel cannot disagree; every "don't know" there is the worst case.
+## Git
 
-**The tools cache is written behind the connect, never in front of it.** `remember` is not
-awaited and its failure is a log line; a store that is slow or down costs the next cold start's
-catalogue and nothing on this one. It is stamped with `connectionFingerprint` — a hash, since two
-of the fields are `env` and `headers`.
+Conventional Commits; semantic-release publishes from `main`. Two divergences from the git standard, both
+by direction rather than drift: this repo **rebases** feature branches onto `main` before merge, and commits
+carry AI attribution trailers.
 
-**Every connect goes through `ensure()` or `wake()`, and both are queued.** A warm `call` touches
-the idle clock directly rather than taking a queue hop it does not need; what must not have two
-doors is the *dialling*, or two of them race for the same child. The clock is touched on every
-use, wherever that use enters.
+## Pointers
 
-**A reap is a success path, not a crash.** An idle-closed server goes to `idle` with no error and
-no `failedAt`, so no backoff stands between it and the next call. Only a real failure sets
-`error`. And it is gated on the timer it was armed with: `clearTimeout` on a fired timer cancels
-nothing, so a use landing between the fire and the queued close is only visible as a handle that
-is no longer the reap's.
+- [`_agents/domain-model.md`](_agents/domain-model.md): the terms and the entry states.
+- [`_agents/conventions.md`](_agents/conventions.md): the invariants and why each holds.
+- [`_agents/merged-behaviour.md`](_agents/merged-behaviour.md): where the pool's behaviour came from.
 
-**Reconciles are queued, never concurrent.** Two interleaving syncs both spawn a child for the
-same edited server and the second orphans the first — a live process with nothing holding a
-handle to close it.
-
-**`tools/list` is drained, never read one page deep.** Page size is the server's choice, and a
-tool left on page two is not merely unlisted — it is absent from `index`, so `call()` refuses it
-as one that does not exist. `drain` in `listing.ts` is the one walk, behind `listAllTools`,
-`listAllPrompts`, `listAllResources` and `listAllResourceTemplates`; a fifth list goes through it
-rather than growing its own loop without the guards. And only where the handshake declared the
-capability: a prompts-only server answers `tools/list` with Method not found, so `dial` and
-`relist` read `getServerCapabilities()?.tools` first and index nothing without it — asking anyway
-failed the connect and left the half the server does offer unreachable.
-
-**Prompts and resources are asked of the servers that declared them, off the kept handshake.**
-The SDK is not strict about capabilities, so a request to a server that never declared `prompts`
-goes out and comes back "method not found" — a broken server, to anyone reading it. `prompts()`
-and `resources()` read the capability off `entry.handshake`, which a reap keeps; a server never
-connected is not dialled to ask. A server that fails is an entry with `error`, never a rejection
-of the whole listing, since a picker wants the servers that answered. `expandPrompt` and
-`readResource` check the live client and refuse `unsupported`; `complete` answers `[]` instead,
-because a form calls it on every keystroke. `promptText` is the one expansion rule — hosts had two
-copies of it.
-
-**A re-list swaps the list where the entry stands.** `tools()` answers in configuration order and
-then the server's own, and that order is what a prompt cache's prefix is made of — so a
-`tools/list_changed` replaces `entry.tools` in place and reindexes, never appends. It is queued
-like a connect, gated on the client it arrived on, and a failed walk keeps the old list.
-
-**Stale state is renewed on use, never on a timer.** `refreshMs` re-lists a *connected* server
-whose list is older than that, behind the `tools()`, `catalog()` or `call()` that noticed, and
-an unchanged fingerprint adopts nothing — the index keeps the very objects it had. `pingAfterMs`
-pings a connection that has heard nothing for that long before a request goes out on it (in
-`attempt`, so `call()` and `use()` alike, and in a refresh), and only with nothing in flight: a
-server busy with a long call is not quiet. Any answer, an error response included, is alive.
-`maxConnectionAgeMs` recycles at the first moment nothing is in flight — before a request, or as
-the last one settles. All three replace a connection through `renew`, the one door a dropped
-session already used. A ping inside queued work must not await `renew`, which queues behind it.
-
-**A fingerprint is of what the server said, not of what the pool made of it.** Name, description,
-input schema and annotations, sorted — never the slug, the label or the listing order, or a rename
-reads as a rug pull.
-
-**A connect timeout is a deadline, not a per-request allowance.** `initialize` and every page of
-the drain spend one clock — `requestBudget` is the countdown they share. Handing the same number
-to each request instead makes the real ceiling `timeout × (1 + pages)`, and the page count is not
-knowable when a consumer picks the number.
-
-**A block that came with text arrives as that text.** `resultText` names what has none (`[image
-content]`) rather than dropping it, but the rule is written per block type, not on `block.text`:
-an embedded text `resource` and a `resource_link`'s uri are answers the server did send, and a
-placeholder is where the model loses them for good.
-
-**What the handshake already returned is reported, not re-fetched.** `instructions` and
-`capabilities` reach a consumer through `state()`, synchronously and off the cached `initialize`.
-The other door, `client()`, *dials* — so routing a system prompt through it spawns children under
-`lazy` or after a reap, which is the opposite of what reading a string should cost. They are held on
-the entry, not read off the client a reap clears: kept through a reap, a stop and a redial of the
-same connection, dropped by a crash, a failed dial or a changed connection — mcp-router's rule. Not
-in `unlist`, which a reap of a server listing nothing goes through. `catalog()` carries
-`instructions` too, so agent-core can render them without a `state()` read per host.
-
-**A server's log message is a call's only when that call is the one request in flight.** SDK 1.30
-hands a notification handler the notification alone and its transports drop which stream carried
-it, so elimination is the whole of the attribution: two in flight is no answer, and the message
-goes to `onNotification`. `logSinks` is keyed by the same promise `track` holds, so `relayLog` can
-go from "the one request running here" to the call that made it. One relayed to `onLog` is not
-also handed to `onNotification`; past `maxLogsPerCall` it is, and the call gets one summary.
-
-**An elicitation is a call's by the same elimination.** `elicit` asks the sole call in flight's
-own `onElicit`, then the pool-wide one, then answers `decline`; `elicitSinks` is keyed by the
-promise `track` holds, like `logSinks`. SDK 1.30 has no related request id for a client's request
-handler, and multi round-trip requests (2026-07-28) wait on an SDK that speaks it — when one
-does, that route goes first. A call's wait ends when the call settles, with a `cancel`.
-
-**The pool holds its own copy of every row, and `state()` hands back another.** An entry aliasing
-the caller's object makes `sameConnection` compare a row against itself, so an in-place edit never
-reconnects. `state()` also drops `env` and `headers` unless asked: the documented reader of that
-row is a UI, and a UI is a browser.
-
-**A hook is a tool call, never a command.** Rows are edited from UIs, so a hook that ran a shell
-line would make editing the server list the same permission as running anything on the host.
-
-**`runHooks` never rejects.** Every path resolves as an outcome, including a failure, a timeout,
-an abort or a placeholder with no value. Hosts await it on a turn's path and rely on that. A new
-failure mode goes through `settle()`, never out as a throw.
-
-**A veto is granted by the row and only asked for by the tool.** `ToolHook.veto` is what lets a
-`beforeCompact` hook decline a compaction; the tool's `{"veto": true}` without it is an ordinary
-answer. Inferring it from the output would make "connected a server" the same permission as "can
-stall this session's compaction". And it is only ever set beside `ok: true` — agent-core reads a
-failure as no opinion, so a memory server that is down must not stall every compaction.
-
-**Hooks may call hidden tools; the model may not.** `call(..., { hidden: true })` is for the host's
-own calls. Never pass it for a name a model sent, since keeping those tools from the model is the
-whole point of `hiddenTools`.
-
-**`llms.txt` is generated and committed.** Edit the doc comment it came from, then `npm run
-build`. CI fails on a diff.
-
-## Standards
-
-This repo follows [`ai_tools/standards/`](../standards/). In particular:
-
-- [Project shape](../standards/conventions/project-shape.md)
-- [TypeScript and npm scripts](../standards/conventions/typescript-and-scripts.md)
-- [Code style](../standards/conventions/code-style.md) — including the comment rules this repo
-  leans on hardest: prose that says *why*, kept terse, and `@param`/`@returns` on the exported
-  surface wherever the signature does not already say it
-- [Errors, logging and configuration](../standards/conventions/errors-logging-config.md)
-- [Testing](../standards/conventions/testing.md)
-- [Git and release](../standards/conventions/git-and-release.md) — Conventional Commits and
-  semantic-release off `main`
-- [Docker and CI](../standards/conventions/docker-and-ci.md)
-- [MCP servers](../standards/conventions/mcp-servers.md)
-
-Two standing divergences from the git standard, both by direction rather than drift: this repo
-**rebases** feature branches onto `main` before merge, and commits carry AI attribution trailers.
-
-## Finding code
-
-Prefer an LSP (definitions, references) over grep when navigating.
+The generic rules (TypeScript, Biome, doc comments, testing, commits and releases) are in the
+`cubicecho_typescript` skill, the code rules are in the `coding-standards` skill, and the docs rules are in
+the `agent-docs-standards` skill. This file holds only what is true of this repo.

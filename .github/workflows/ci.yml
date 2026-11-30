@@ -43,11 +43,12 @@ jobs:
       - name: Build
         run: npm run build
 
-      # `npm ci` above already ran `prepare`, which runs `build`, which regenerates
-      # this file — so the diff is the check. Running `llms:check` here would only
-      # re-derive what the working tree has already been made to say.
-      - name: llms.txt matches the exports it indexes
-        run: git diff --exit-code -- llms.txt
+      # llms.txt is generated at pack time and not committed. Writing it here fails
+      # on a bad page or export, and gives the check an index whose links it follows.
+      - name: Agent docs
+        run: |
+          npx agent-docs llms
+          npx agent-docs check
 
       # dist is gitignored, so the tarball is entirely what this step just
       # emitted. A tsc that succeeds while emitting nothing would otherwise ship
@@ -63,7 +64,8 @@ jobs:
         run: |
           npm pack --silent >/dev/null
           tar -tzf ./*.tgz > packed.txt
-          for f in package/dist/index.js package/scripts/prepare.mjs package/llms.txt; do
+          for f in package/dist/index.js package/scripts/prepare.mjs package/llms.txt \
+            package/_agents/docs/01-install.md package/_agents/docs/common-mistakes.md; do
             grep -qxF "$f" packed.txt \
               || { echo "::error::$f is not in the tarball"; exit 1; }
           done
