@@ -48,15 +48,17 @@
   "files": [
     "dist",
     "llms.txt",
-    "scripts"
+    "_agents/docs",
+    "scripts/prepare.mjs"
   ],
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/llms-txt.mjs",
-    "llms": "node scripts/llms-txt.mjs",
-    "llms:check": "node scripts/llms-txt.mjs --check",
+    "build": "tsc -p tsconfig.build.json",
+    "llms": "agent-docs llms",
+    "docs:check": "agent-docs check",
+    "prepack": "npm run build && agent-docs llms",
     "prepare": "node scripts/prepare.mjs",
     "typecheck": "tsc -p tsconfig.tests.json && tsc -p tsconfig.browser.json",
     "test": "vitest run",
@@ -70,6 +72,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.11",
+    "@cubicecho/agent-docs": "^0.2.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@types/node": "^26.4.0",
     "@vitest/coverage-v8": "^4.1.11",

@@ -2,3 +2,5 @@ node_modules
 dist
 coverage
 *.tsbuildinfo
+/llms.txt
+/_agents/docs/exports/
