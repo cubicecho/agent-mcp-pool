@@ -1,3 +1,10 @@
+# [4.1.0](https://github.com/cubicecho/agent-mcp-pool/compare/v4.0.1...v4.1.0) (2026-11-30)
+
+
+### Features
+
+* ship agent docs in the package ([0a12144](https://github.com/cubicecho/agent-mcp-pool/commit/0a1214429c8ac8c45dab330acebd0bc7a089c765))
+
 ## [4.0.1](https://github.com/cubicecho/agent-mcp-pool/compare/v4.0.0...v4.0.1) (2026-11-20)
 
 
