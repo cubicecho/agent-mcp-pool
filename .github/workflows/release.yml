@@ -44,8 +44,8 @@ jobs:
           cache: npm
           registry-url: 'https://registry.npmjs.org'
 
-      # `npm publish` runs the `prepare` script, which is what builds dist/ —
-      # so the devDependencies have to be here before semantic-release starts.
+      # `npm publish` runs `prepack`, which builds dist/ and writes llms.txt — so
+      # the devDependencies have to be here before semantic-release starts.
       - run: npm ci
 
       - name: Semantic release
