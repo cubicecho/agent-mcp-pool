@@ -19,6 +19,8 @@ export async function turn(pool: McpPool, agent: { serverIds: string[] }) {
 }
 ```
 
+One id goes in an array too: a bare string is [refused](common-mistakes.md#passing-one-id-as-a-string-scope).
+
 `call()` also takes the scope alone as its third argument: `pool.call(name, input, servers)`.
 
 | Method | Where the scope goes |

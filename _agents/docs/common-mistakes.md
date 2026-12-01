@@ -33,7 +33,7 @@ export const none = (pool: McpPool) => pool.tools({ servers: [] });
 
 ## Passing one id as a string scope
 
-A scope is an `Iterable<string>`, and a string is one, of its letters. `tools({ servers: "git" })` compiles and answers with nothing, and `call(name, input, "git")` is refused. Wrap it in an array.
+A scope is an `Iterable<string>`, and a string is one, of its letters, so `tools({ servers: "git" })` compiles. Every method that takes a scope throws a `TypeError` for it (`pass ["git"], not "git"`), or rejects where it answers a promise. `runHooks` never rejects, so it logs an error and runs no hooks. Wrap the id in an array.
 
 ```ts
 import type { McpPool } from "@cubicecho/agent-mcp-pool";

@@ -155,6 +155,12 @@ test("a scope is a set of ids, from whatever the caller counted out", () => {
   expect(scope(new Map([["a", 1]]).keys())).toEqual(new Set(["a"]));
 });
 
+test("a string is refused as a scope rather than read as its letters", () => {
+  expect(() => scope("git")).toThrow('pass ["git"], not "git"');
+  expect(() => scope("")).toThrow(TypeError);
+  expect(scope(["git"])).toEqual(new Set(["git"]));
+});
+
 test("a scope is a copy, so a caller's later edit cannot widen a run in flight", () => {
   const servers = ["a"];
   const allowed = scope(servers);
