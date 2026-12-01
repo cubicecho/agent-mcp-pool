@@ -1,3 +1,10 @@
+## [4.1.1](https://github.com/cubicecho/agent-mcp-pool/compare/v4.1.0...v4.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* refuse a string as a scope ([3d8cf77](https://github.com/cubicecho/agent-mcp-pool/commit/3d8cf77c3d95a3c3e3ac7ed2d3aa6b0cc7e7413b)), closes [#138](https://github.com/cubicecho/agent-mcp-pool/issues/138)
+
 # [4.1.0](https://github.com/cubicecho/agent-mcp-pool/compare/v4.0.1...v4.1.0) (2026-11-30)
 
 
