@@ -86,7 +86,14 @@ export async function runHooks(
   context: HookContext,
   options: RunHooksOptions = {},
 ): Promise<HookOutcome[]> {
-  const allowed = scope(options.servers);
+  let allowed: ReadonlySet<string> | undefined;
+  try {
+    allowed = scope(options.servers);
+  } catch (error) {
+    // A string for a scope. Logged and not thrown: a host awaits this on a turn's path.
+    host.log.error?.(`[mcp] no ${event} hooks ran: ${errorMessage(error)}`);
+    return [];
+  }
   const full: HookContext = { ...context, now: context.now ?? new Date().toISOString() };
   const running: Promise<HookOutcome>[] = [];
   for (const row of host.rows) {

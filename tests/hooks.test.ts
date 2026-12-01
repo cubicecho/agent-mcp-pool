@@ -310,6 +310,22 @@ test("runHooks leaves out disabled servers and servers outside the scope", async
   expect(await pool.runHooks("beforeExchange", context)).toEqual([]);
 });
 
+test("runHooks logs a string scope and runs nothing, since it never rejects", async () => {
+  const errors: string[] = [];
+  const logged = makePool({ log: { error: (message) => errors.push(message) } });
+  try {
+    await logged.sync([echoRow({ hooks: [hook()] })]);
+    expect(await logged.runHooks("beforeExchange", context, { servers: "echo-1" })).toEqual([]);
+    expect(errors).toEqual([expect.stringContaining('pass ["echo-1"], not "echo-1"')]);
+  } finally {
+    await logged.shutdown();
+  }
+});
+
+test("hookRunner refuses a string scope when it is made", () => {
+  expect(() => pool.hookRunner({ servers: "echo-1" })).toThrow('pass ["echo-1"], not "echo-1"');
+});
+
 test("a failing hook is an outcome and a notice, never a rejection", async () => {
   await withHooks([
     hook({ id: "boom", args: { fail: "boom" } }),

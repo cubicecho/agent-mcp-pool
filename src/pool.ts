@@ -1836,9 +1836,9 @@ export class McpPool {
     qualifiedName: string,
     { servers, hidden = false }: DescribeOptions = {},
   ): ToolInfo | undefined {
+    const allowed = scope(servers);
     const found = this.index.get(qualifiedName);
     if (!found) return undefined;
-    const allowed = scope(servers);
     if (!inScope(allowed, found.serverId)) return undefined;
     const entry = this.entries.get(found.serverId);
     const isHiddenTool = entry !== undefined && isHidden(entry.config, found.tool.name);
@@ -1874,13 +1874,14 @@ export class McpPool {
    * @param options `servers` is the run's scope.
    */
   toolSafety(qualifiedName: string, { servers }: SafetyOptions = {}): ToolSafety {
+    const allowed = scope(servers);
     const found = this.index.get(qualifiedName);
     const entry = found && this.entries.get(found.serverId);
     // A hidden tool is assumed the worst of, as `describe()` denies it: to a run it does not exist.
     if (
       !found ||
       !entry ||
-      !inScope(scope(servers), found.serverId) ||
+      !inScope(allowed, found.serverId) ||
       isHidden(entry.config, found.tool.name)
     ) {
       return safetyOf(undefined, undefined);
@@ -1993,7 +1994,7 @@ export class McpPool {
    *   `prompts`, is disabled or is out of scope has no entry; one that failed to answer has an
    *   empty list and `error`, so one broken server does not empty a picker of the rest.
    */
-  prompts({ servers }: ListingOptions = {}): Promise<ServerPrompts[]> {
+  async prompts({ servers }: ListingOptions = {}): Promise<ServerPrompts[]> {
     return Promise.all(
       this.declaring("prompts", servers).map(async (entry) => {
         const serverId = entry.config.id;
@@ -2018,7 +2019,7 @@ export class McpPool {
    *   server that answers `resources/templates/list` as a method it does not have lists no
    *   templates rather than failing: templates have no capability of their own to declare.
    */
-  resources({ servers }: ListingOptions = {}): Promise<ServerResources[]> {
+  async resources({ servers }: ListingOptions = {}): Promise<ServerResources[]> {
     return Promise.all(
       this.declaring("resources", servers).map(async (entry) => {
         const serverId = entry.config.id;
@@ -2739,7 +2740,7 @@ export class McpPool {
    * **Never rejects.** A hook is an addition to a session, never a condition of it: a memory
    * server that is down must cost a turn its recall, not the turn. A failed call, a timeout, an
    * abort and a placeholder with no value each come back as an outcome with `ok: false` and are
-   * told to `onNotice`.
+   * told to `onNotice`. A string as the scope is logged as an error, and no hook runs.
    *
    * Hooks may call tools the row hides from the model — that is most of what hiding is for.
    *
@@ -2791,9 +2792,10 @@ export class McpPool {
    *
    * @param options The run's scope — absent is every server, empty is none — and `onNotice`.
    * @returns A runner that, like `runHooks`, never rejects.
+   * @throws A `TypeError` for a string as the scope: this is wiring, not a turn.
    */
   hookRunner({ servers, onNotice }: HookRunnerOptions = {}): HookRunner {
-    const scoped = servers === undefined ? undefined : [...servers];
+    const scoped = scope(servers);
     return (event, context, { signal } = {}) =>
       this.runHooks(event, context, { servers: scoped, signal, onNotice });
   }

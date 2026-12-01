@@ -71,8 +71,15 @@ export function reportedConfig(config: McpServerConfig, secrets: boolean): McpSe
  *
  * `undefined` is every connected server; an empty scope is none of them, which is what an agent
  * with no servers linked to it wants. The two must not collapse into each other.
+ *
+ * @throws A `TypeError` for a string. One is an iterable of its letters, so a bare id would be a
+ *   scope of servers that do not exist: no tools, and nothing to say why.
  */
 export function scope(servers?: Iterable<string>): ReadonlySet<string> | undefined {
+  if (typeof servers === "string") {
+    const id = JSON.stringify(servers);
+    throw new TypeError(`a scope is a list of server ids: pass [${id}], not ${id}`);
+  }
   return servers === undefined ? undefined : new Set(servers);
 }
 
