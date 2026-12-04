@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
-import { labelOf, slugOf } from "../src/namespace.ts";
-import { couldQualify, pooledTool, qualify, SEPARATOR } from "../src/naming.ts";
+import { isJoinableSlug, labelOf, slugOf } from "../src/namespace.ts";
+import { couldQualify, pooledTool, qualify, SEPARATOR, splitQualified } from "../src/naming.ts";
 import type { StdioServerConfig } from "../src/types.ts";
 
 const config = (over: Partial<StdioServerConfig> = {}): StdioServerConfig => ({
@@ -231,4 +231,55 @@ test("labelOf falls back through the slug to the id", () => {
   expect(labelOf({ id: "notes-1", slug: "notes", label: "Notes" })).toBe("Notes");
   expect(labelOf({ id: "notes-1", slug: "notes", label: "" })).toBe("notes");
   expect(labelOf({ id: "notes-1", slug: undefined, label: "" })).toBe("notes-1");
+});
+
+test("splitQualified gives back the slug and tool qualify joined, for a joinable slug", () => {
+  for (const [slug, tool] of [
+    ["files", "read"],
+    ["my-files", "read_file"],
+    ["a", "b"],
+    ["files", "deep__name"],
+    ["files", "_leading"],
+  ]) {
+    expect(isJoinableSlug(slug)).toBe(true);
+    expect(splitQualified(qualify(slug, tool))).toEqual({ slug, tool });
+  }
+});
+
+test("splitQualified keeps every qualified name as qualify writes it", () => {
+  // The split adds a reader; it does not move a name the model already knows.
+  expect(qualify("files", "read")).toBe(`files${SEPARATOR}read`);
+  expect(qualify("files", "fs.read")).toBe("files__fs_read");
+});
+
+test("a substituted character comes back substituted", () => {
+  expect(splitQualified(qualify("files", "fs.read"))).toEqual({ slug: "files", tool: "fs_read" });
+});
+
+test("splitQualified refuses a name with no separator or nothing on one side of it", () => {
+  expect(splitQualified("plain")).toBeUndefined();
+  expect(splitQualified("__tool")).toBeUndefined();
+  expect(splitQualified("files__")).toBeUndefined();
+  expect(splitQualified("")).toBeUndefined();
+});
+
+test("splitQualified refuses a shortened name, whose split is a tool its server never had", () => {
+  const long = qualify("files", "x".repeat(80));
+  expect(long).toHaveLength(64);
+  expect(splitQualified(long)).toBeUndefined();
+  // At the limit but not shortened: split as usual unless it ends like a hash.
+  const exact = qualify("files", "y".repeat(64 - "files__".length));
+  expect(exact).toHaveLength(64);
+  expect(splitQualified(exact)).toEqual({ slug: "files", tool: "y".repeat(57) });
+});
+
+test("isJoinableSlug refuses what would move the split", () => {
+  expect(isJoinableSlug("a__b")).toBe(false);
+  expect(isJoinableSlug("a_")).toBe(false);
+  expect(isJoinableSlug("fs.read")).toBe(false);
+  expect(isJoinableSlug("")).toBe(false);
+  expect(isJoinableSlug("a_b")).toBe(true);
+  expect(isJoinableSlug("-a-")).toBe(true);
+  // What the refusal is for: `a_` and `b` join as `a___b`, which splits as `a` and `_b`.
+  expect(splitQualified(qualify("a_", "b"))).toEqual({ slug: "a", tool: "_b" });
 });

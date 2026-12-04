@@ -38,8 +38,12 @@ nothing that matters, and starting it tells the caller the server exists.
 object because the positional pair was two collections of strings, and transposing them answered
 with an empty array — indistinguishable from a run scoped to servers that offer nothing.
 
-**A qualified name is resolved whole, never split on `__`.** Names past 64 characters keep 57 of
-them plus a hash of the whole, so the split of a shortened name is a tool its server never had.
+**A qualified name is resolved whole, never split on `__` by hand.** Names past 64 characters keep
+57 of them plus a hash of the whole, so the split of a shortened name is a tool its server never
+had. The pool resolves every name through its index. `splitQualified` is the one split, for a
+consumer with no pool to ask: it refuses a name that may be shortened, and is exact only for a slug
+`isJoinableSlug` accepts and a tool name `qualify` did not substitute. The pool needs neither, so
+neither is enforced on a row.
 
 **A wire name is what OpenAI accepts, not what MCP allows.** `[A-Za-z0-9_-]` only — a dot is legal
 in an MCP tool name and illegal in a `function.name`, and the API refuses the request rather than

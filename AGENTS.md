@@ -67,7 +67,8 @@ Single package, no workspaces.
 
 - Let a hook be a command. A hook is a tool call, never a command: rows are edited from UIs, and a command
   would make editing the server list the same permission as running anything on the host.
-- Split a qualified name on `__`.
+- Split a qualified name on `__` by hand. Resolve it whole, or call `splitQualified`, which refuses a
+  shortened one.
 - Import `node:` or the SDK at runtime from anything reachable from `src/hooks.ts` or `src/servers.ts`.
 - Call `agent-docs`, or anything else a consumer's install lacks, from `prepare` or `build`.
 - Hand-edit or commit `llms.txt` or `_agents/docs/exports/`, write the version in prose, or edit the
