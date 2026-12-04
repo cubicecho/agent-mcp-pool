@@ -1,3 +1,13 @@
+# [4.2.0](https://github.com/cubicecho/agent-mcp-pool/compare/v4.1.1...v4.2.0) (2026-12-04)
+
+
+### Features
+
+* add ChildTransport, a stdio transport with an exact environment and a graceful stop ([d9152f0](https://github.com/cubicecho/agent-mcp-pool/commit/d9152f07ee82bf2c5c862cbfd559946dde33ff39)), closes [#141](https://github.com/cubicecho/agent-mcp-pool/issues/141)
+* add isToolError and a fallback for resultText ([bb9eed0](https://github.com/cubicecho/agent-mcp-pool/commit/bb9eed0b4615d571d4fb10a5eea935d10e1be41b)), closes [#142](https://github.com/cubicecho/agent-mcp-pool/issues/142)
+* add splitQualified and isJoinableSlug, and export qualify and SEPARATOR ([baffc9c](https://github.com/cubicecho/agent-mcp-pool/commit/baffc9cd3ba7d7b4f86e11f8dd876bf3e7aa7405)), closes [#143](https://github.com/cubicecho/agent-mcp-pool/issues/143)
+* pause a call's clock for its questions, bound their wait, and reuse a repeated question's answer ([2595853](https://github.com/cubicecho/agent-mcp-pool/commit/25958535fe7b4231bb8c866cfc41a23aac4109e0)), closes [#140](https://github.com/cubicecho/agent-mcp-pool/issues/140)
+
 ## [4.1.1](https://github.com/cubicecho/agent-mcp-pool/compare/v4.1.0...v4.1.1) (2026-12-01)
 
 
