@@ -23,8 +23,9 @@ the consumer owns the process and the rows.
 
 ## Stack
 
-Node >= 22, ESM only, strict TypeScript, Biome, Vitest. `@modelcontextprotocol/sdk` is a peer dependency
-and `undici` the only runtime one. `openai` is a dev dependency, for a type test.
+Node >= 22, ESM only, strict TypeScript, Biome, Vitest. `@modelcontextprotocol/client` (v2) is a peer dependency,
+`@cubicecho/mcp-host` an optional one for `/testing`, and `undici` the only runtime one. Every connection
+negotiates its protocol era (`modern`, 2026-07-28, or `legacy`, 2025); run MCP tests on both. `openai` is a dev dependency, for a type test.
 
 ## Layout
 

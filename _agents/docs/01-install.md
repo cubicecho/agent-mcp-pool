@@ -3,10 +3,10 @@
 What to install, which entry point to import from, and the smallest pool that offers one server's tools to a model and answers its calls.
 
 ```sh
-npm install @cubicecho/agent-mcp-pool @modelcontextprotocol/sdk
+npm install @cubicecho/agent-mcp-pool @modelcontextprotocol/client
 ```
 
-`@modelcontextprotocol/sdk` is the one peer dependency: `client()` returns the SDK's own `Client`, so the pool and the app must share one copy, or `instanceof` fails between the two. `openai` is not needed. `tools()` returns `ToolDefinition`, which is declared here and assignable to OpenAI's `ChatCompletionTool`.
+`@modelcontextprotocol/client`, the v2 client SDK, is the one required peer dependency: `client()` returns the SDK's own `Client`, so the pool and the app must share one copy, or `instanceof` fails between the two. `/testing` also needs `@cubicecho/mcp-host`, an optional peer, as a dev dependency. `openai` is not needed. `tools()` returns `ToolDefinition`, which is declared here and assignable to OpenAI's `ChatCompletionTool`.
 
 The package is ESM only and needs Node 22 or later. TypeScript needs `moduleResolution` set to `bundler`, `node16` or `nodenext` to see the subpath entries.
 
@@ -77,5 +77,6 @@ Together they are the `clientInfo` of the MCP handshake, which is all a server l
 | Proxies MCP | [Raw clients](raw-clients.md) |
 | Answers failures over HTTP, or sets timeouts | [Failure and timeouts](failure-and-timeouts.md) |
 | Runs tools at points in a session | [Hooks](hooks.md) |
+| Upgrades from 4.x | [Migrating to 5.0](migrating-to-5.md) |
 
 Read [common mistakes](common-mistakes.md) in every case: most of them fail silently.

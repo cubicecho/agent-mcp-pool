@@ -165,6 +165,8 @@ export function guidance(pool: McpPool) {
 export const withPrompts = (pool: McpPool) => serversWith(pool.state(), "prompts");
 ```
 
+`era` is the protocol era the same handshake settled on: `modern` (2026-07-28) or `legacy` (2025). A `modern` server takes no `logLevel` and pushes nothing unasked; the pool opens a `subscriptions/listen` stream for its list changes. `protocol: "legacy"` on the pool skips the 2026 probe, for a stdio server that exits on a request it does not know before `initialize`.
+
 Do not read them through `client()`, which connects an idle server. `serversWith` counts only `ready` servers. Both fields are reported under `indexTools: false`, unlike `tools`. Scoped runs read `instructions` from [`catalog()`](tools-on-demand.md).
 
 ## Noticing changed tools

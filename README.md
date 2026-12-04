@@ -14,7 +14,7 @@ servers. Where the list is stored stays yours: a database table, a config file o
 ## Install
 
 ```sh
-npm install @cubicecho/agent-mcp-pool @modelcontextprotocol/sdk
+npm install @cubicecho/agent-mcp-pool @modelcontextprotocol/client
 ```
 
 Node 22 or later, ESM only.

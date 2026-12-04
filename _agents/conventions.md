@@ -17,7 +17,7 @@ the break is quiet. What a consumer needs to know of them is in [`docs/`](docs/0
 
 | Choice | Why |
 | --- | --- |
-| **`@modelcontextprotocol/sdk` as a peer** | `client()` hands the consumer a real `Client`, so the SDK has to be *their* copy. Two copies in one process means two versions of the protocol and a type that does not match itself. |
+| **`@modelcontextprotocol/client` as a peer** | `client()` hands the consumer a real `Client`, so the SDK has to be *their* copy. Two copies in one process means two versions of the protocol and a type that does not match itself. |
 | **No `openai` dependency at all** | `tools()` returns a locally declared `ToolDefinition`, assignable to `OpenAI.ChatCompletionTool` because TypeScript is structural. As a required peer it cost a consumer that never calls a model 24MB for two erased type positions; `openai` stays a devDependency, and a test annotation holds the two shapes together. |
 | **No agent-core dependency** | `HookRunner`, `ToolAnswer`, `ResourceLink` and `CatalogServer` are declared structurally for the same reason. The hook-runner tests hold the first assignable. |
 | **`undici` as a dependency** | Node exposes no way to set the idle time of its own `fetch`, and a global dispatcher would change every request the consumer makes rather than the pool's. |
@@ -93,6 +93,19 @@ server busy with a long call is not quiet. Any answer, an error response include
 `maxConnectionAgeMs` recycles at the first moment nothing is in flight — before a request, or as
 the last one settles. All three replace a connection through `renew`, the one door a dropped
 session already used. A ping inside queued work must not await `renew`, which queues behind it.
+
+**Every connection negotiates its era, and the era decides what is sent.** The client probes with
+`server/discover` and settles on `modern` (2026-07-28) or `legacy` (2025); `protocol: "legacy"`
+skips the probe. `logging/setLevel`, `ping` and the session-lost redial are `legacy` only; on
+`modern` the liveness probe is `server/discover`, and list changes arrive only on a
+`subscriptions/listen` stream the pool opens after the connect and reopens if the server drops it.
+A stdio probe runs in the pool's own child (a subclass of the SDK transport), never a sibling the
+SDK would spawn and throw away: the pool promises one child per server.
+
+**Pages are requested one at a time, never through the SDK's walk.** `listTools()` with no cursor
+aggregates every page itself, under its own page cap, and stops quietly on a repeated cursor. The
+drain sends each page as a plain request and keeps its own budget and refusals; `call()` passes
+the indexed tool as `toolDefinition`, so output validation does not depend on the SDK's cache.
 
 **A connect timeout is a deadline, not a per-request allowance.** `initialize` and every page of
 the drain spend one clock — `requestBudget` is the countdown they share. Handing the same number
@@ -184,7 +197,7 @@ copies of it.
 
 ## Attribution
 
-**A server's log message is a call's only when that call is the one request in flight.** SDK 1.30
+**A server's log message is a call's only when that call is the one request in flight.** The SDK
 hands a notification handler the notification alone and its transports drop which stream carried
 it, so elimination is the whole of the attribution: two in flight is no answer, and the message
 goes to `onNotification`. `logSinks` is keyed by the same promise `track` holds, so `relayLog` can
@@ -193,15 +206,17 @@ also handed to `onNotification`; past `maxLogsPerCall` it is, and the call gets 
 
 **An elicitation is a call's by the same elimination.** `elicit` asks the sole call in flight's
 own `onElicit`, then the pool-wide one, then answers `decline`; `elicitSinks` is keyed by the
-promise `track` holds, like `logSinks`. SDK 1.30 has no related request id for a client's request
-handler, and multi round-trip requests (2026-07-28) wait on an SDK that speaks it — when one
-does, that route goes first. A call's wait ends when the call settles, with a `cancel`. A repeat
+promise `track` holds, like `logSinks`. Neither era names the call: a 2025 request handler gets no
+related request id, and a 2026-07-28 input request is put to the same handler by the SDK with a
+context it makes up, whose id is the server's input key. A call's wait ends when the call settles, with a `cancel`. A repeat
 of a request id a call in flight is already answering is that call's, before any elimination: a
 resumed stream replays a question, and a person must not answer it twice.
 
 **A paused clock is the pool's, not the SDK's.** `pauseTimeoutOnElicit` runs the call on a
 `pausableDeadline` and pushes the SDK's `timeout` to the longest timer, since the SDK's cannot
-stop. Its abort is mapped to `timeout`, after the caller's `signal` is mapped to `aborted`. It
+stop. A `modern` call always runs on one, unpaused unless asked: its questions are asked between
+two requests, where no SDK timer is running. A handler's answer is `cancel` once its signal aborts,
+whether or not the handler listens, since the SDK waits on the answer before it sees the abort. Its abort is mapped to `timeout`, after the caller's `signal` is mapped to `aborted`. It
 starts with the first request, not the connect, and a redial's request shares it.
 
 **Roots and sampling are not offered.** They are the other two client capabilities, and both are
