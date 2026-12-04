@@ -1,3 +1,19 @@
+# [5.0.0](https://github.com/cubicecho/agent-mcp-pool/compare/v4.2.0...v5.0.0) (2026-12-04)
+
+
+* feat!: move to the v2 MCP client SDK, negotiating the protocol era ([bc91da5](https://github.com/cubicecho/agent-mcp-pool/commit/bc91da5558cce007d088b7b464ea923b6d728c85))
+
+
+### BREAKING CHANGES
+
+* the peer dependency is @modelcontextprotocol/client ^2.4.0
+instead of @modelcontextprotocol/sdk, so client() and use() hand back a v2
+Client (ProtocolError/SdkError, SdkHttpError.status, string request methods).
+echoServer() returns an EchoServer rather than an SDK Server. sessionLost()
+takes the era. See _agents/docs/migrating-to-5.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 # [4.2.0](https://github.com/cubicecho/agent-mcp-pool/compare/v4.1.1...v4.2.0) (2026-12-04)
 
 
