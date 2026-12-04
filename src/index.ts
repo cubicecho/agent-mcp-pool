@@ -27,6 +27,14 @@ export type {
 } from "@modelcontextprotocol/sdk/types.js";
 export { type CoercedArguments, coerceArguments } from "./arguments.ts";
 export {
+  type ChildSpec,
+  ChildTransport,
+  childEnvironment,
+  DEFAULT_CLOSE_GRACE_MS,
+  STOP_SIGNALS,
+  type StopSignal,
+} from "./child-transport.ts";
+export {
   httpStatusFor,
   McpPoolError,
   type McpPoolErrorCode,
