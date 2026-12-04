@@ -173,9 +173,18 @@ export interface McpPoolOptions {
    * one that asks anyway is refused by the SDK.
    *
    * A person answering takes time, and the call that caused the request is still on its clock:
-   * set `callTimeoutMs` for that server with the wait in mind.
+   * set `callTimeoutMs` for that server with the wait in mind, or let a call stop its clock with
+   * `CallOptions.pauseTimeoutOnElicit`.
    */
   onElicit?: ElicitHandler;
+  /**
+   * How long any question may wait for an answer before the server is answered `cancel`.
+   *
+   * Absent, a question waits for as long as the server, and the call it is attributed to, do.
+   * The handler's `signal` aborts when the time is up. `CallOptions.elicitTimeoutMs` overrides
+   * it for the questions one call answers.
+   */
+  elicitTimeoutMs?: number;
   /**
    * Declare the elicitation capability even with no pool-wide `onElicit`, for a host that answers
    * only per call, through `CallOptions.onElicit`.
@@ -455,13 +464,32 @@ export interface CallOptions {
    * 2026-07-28 revision's multi round-trip requests the question comes back on the call itself;
    * the SDK speaks 2025-11-25 at newest, so that route is not taken yet.
    *
-   * The call's timeout keeps running while a person answers; pass a longer `timeoutMs` for a
-   * call that may wait on one. When the call settles first — the timeout, its `signal`, or the
-   * server answering without waiting — the handler's signal aborts and the server is answered
-   * `cancel`, whatever the handler later resolves with. A handler that throws is logged and
-   * answered `cancel`.
+   * The call's timeout keeps running while a person answers, unless `pauseTimeoutOnElicit` is
+   * set; otherwise pass a longer `timeoutMs` for a call that may wait on one. When the call
+   * settles first — the timeout, its `signal`, or the server answering without waiting — the
+   * handler's signal aborts and the server is answered `cancel`, whatever the handler later
+   * resolves with. A handler that throws is logged and answered `cancel`.
+   *
+   * A question the server sends again under the same request id while this call runs — a
+   * resumed stream replaying it — gets the answer the first one gets, and the handler is not
+   * asked twice.
    */
   onElicit?: ElicitHandler;
+  /**
+   * Stop this call's timeout while a question attributed to it waits for an answer, and start it
+   * again with what was left once the answer is in.
+   *
+   * For a call whose questions go to a person: their reading time is not the tool being slow.
+   * A question is attributed to the call as for `onElicit`, and is answered by this call's
+   * `onElicit`, else the pool's. Bound the wait with `elicitTimeoutMs`, or a person who never
+   * answers holds the call open until its `signal` aborts.
+   */
+  pauseTimeoutOnElicit?: boolean;
+  /**
+   * How long a question this call answers may wait before the server is answered `cancel`,
+   * overriding `McpPoolOptions.elicitTimeoutMs`. The handler's `signal` aborts when it is up.
+   */
+  elicitTimeoutMs?: number;
   /**
    * Hears what the server logs while this call is running: its `notifications/message`, at the
    * level the row's `logLevel` set.

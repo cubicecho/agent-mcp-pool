@@ -195,7 +195,14 @@ also handed to `onNotification`; past `maxLogsPerCall` it is, and the call gets 
 own `onElicit`, then the pool-wide one, then answers `decline`; `elicitSinks` is keyed by the
 promise `track` holds, like `logSinks`. SDK 1.30 has no related request id for a client's request
 handler, and multi round-trip requests (2026-07-28) wait on an SDK that speaks it — when one
-does, that route goes first. A call's wait ends when the call settles, with a `cancel`.
+does, that route goes first. A call's wait ends when the call settles, with a `cancel`. A repeat
+of a request id a call in flight is already answering is that call's, before any elimination: a
+resumed stream replays a question, and a person must not answer it twice.
+
+**A paused clock is the pool's, not the SDK's.** `pauseTimeoutOnElicit` runs the call on a
+`pausableDeadline` and pushes the SDK's `timeout` to the longest timer, since the SDK's cannot
+stop. Its abort is mapped to `timeout`, after the caller's `signal` is mapped to `aborted`. It
+starts with the first request, not the connect, and a redial's request shares it.
 
 **Roots and sampling are not offered.** They are the other two client capabilities, and both are
 deprecated in the 2026-07-28 revision's release candidate.
