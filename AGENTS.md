@@ -76,9 +76,9 @@ Single package, no workspaces.
 
 ## Git
 
-Conventional Commits; semantic-release publishes from `main`. Two divergences from the git standard, both
-by direction rather than drift: this repo **rebases** feature branches onto `main` before merge, and commits
-carry AI attribution trailers.
+Conventional Commits; semantic-release publishes from `main`. Pull requests land as merge commits, as in the
+other cubicecho repos. One divergence from the git standard, by direction rather than drift: commits carry AI
+attribution trailers.
 
 ## Pointers
 
