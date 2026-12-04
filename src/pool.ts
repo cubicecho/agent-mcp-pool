@@ -10,12 +10,14 @@ import {
   McpError,
   type Notification,
   type PromptReference,
+  type RequestId,
   type ResourceTemplateReference,
   type ServerCapabilities,
   type ToolAnnotations,
 } from "@modelcontextprotocol/sdk/types.js";
 import { coerceArguments } from "./arguments.ts";
 import { copyConfig, inScope, reportedConfig, scope } from "./config.ts";
+import { LONGEST_TIMER_MS, type PausableDeadline, pausableDeadline } from "./deadline.ts";
 import { dial } from "./dial.ts";
 import { errorMessage, McpPoolError } from "./errors.ts";
 import { connectionFingerprint, toolsFingerprint } from "./fingerprint.ts";
@@ -214,11 +216,18 @@ interface LogSink {
   worst: number;
 }
 
-/** One call answering its own elicitations: the handler, and what ends its wait. */
+/** One call answering the elicitations attributed to it: who answers, and what ends the wait. */
 interface ElicitSink {
-  onElicit: ElicitHandler;
+  /** The call's own handler. Absent, the pool-wide one answers for it. */
+  onElicit?: ElicitHandler;
   /** Aborts when the call's request settles, however it settles. */
   settled: AbortSignal;
+  /** The call's clock, where it stops while a question waits. Shared by every attempt. */
+  deadline?: PausableDeadline;
+  /** How long one question may wait, the call's own or the pool's. */
+  timeoutMs?: number;
+  /** Each question this attempt is answering, by request id: a repeat shares the first's answer. */
+  asked: Map<RequestId, Promise<ElicitResult>>;
 }
 
 /** What a person who never answers is taken to have said. */
@@ -364,6 +373,7 @@ export class McpPool {
   /** The largest over-limit tool set `tools()` has reported. See `weigh`. */
   private weighed = 0;
   private readonly onElicit?: ElicitHandler;
+  private readonly elicitTimeoutMs?: number;
   /** Whether connections declare elicitation: a pool-wide handler, or a host answering per call. */
   private readonly elicitation: boolean;
   private readonly elicitationModes: ("form" | "url")[];
@@ -394,6 +404,7 @@ export class McpPool {
     maxLogsPerCall = DEFAULT_MAX_LOGS_PER_CALL,
     toolsTokenWarning = 3000,
     onElicit,
+    elicitTimeoutMs,
     elicitation = false,
     elicitationModes = ["form"],
     lazy = false,
@@ -423,6 +434,7 @@ export class McpPool {
     this.maxLogsPerCall = maxLogsPerCall;
     this.toolsTokenWarning = toolsTokenWarning;
     this.onElicit = onElicit;
+    this.elicitTimeoutMs = elicitTimeoutMs;
     this.elicitation = elicitation || onElicit !== undefined;
     this.elicitationModes = elicitationModes;
     this.lazy = lazy;
@@ -851,7 +863,7 @@ export class McpPool {
     );
     if (this.elicitation) {
       client.setRequestHandler(ElicitRequestSchema, (request, extra) =>
-        this.elicit(serverId, client, request.params, extra.signal),
+        this.elicit(serverId, client, request.params, extra),
       );
     }
     return client;
@@ -859,7 +871,7 @@ export class McpPool {
 
   /**
    * Puts one elicitation in front of whoever can answer it: the call that caused it where that
-   * call can be named and has a handler, then the pool-wide handler, then `decline`.
+   * call can be named, then the pool-wide handler, then `decline`.
    *
    * The best route is not taken. Under the 2026-07-28 revision's multi round-trip requests a
    * server answers the `tools/call` itself with its input request, and the pool would answer it
@@ -870,48 +882,106 @@ export class McpPool {
    * handler's `extra` carries only the elicitation's own id. What is left is elimination, as for
    * a log message — see `relayLog`.
    *
+   * The elicitation's own id is still worth reading: a request the server sends again under the
+   * same id, as a resumed stream replays it, is the same question, and asking the person twice
+   * would make them answer twice. So a call already answering that id is found first, whatever
+   * else is now in flight.
+   *
    * TODO: route by the call's own input request once the SDK supports 2026-07-28 (MRTR), ahead
    * of everything here.
    *
    * @param serverId The server asking, for the handler to report.
    * @param client The connection it asked on.
    * @param params The request.
-   * @param signal Aborts when the server gives up on the request.
+   * @param extra `signal` aborts when the server gives up on the request; `requestId` is its id.
    */
-  private async elicit(
+  private elicit(
     serverId: string,
     client: Client,
     params: ElicitRequestParams,
-    signal: AbortSignal,
+    extra: { signal: AbortSignal; requestId: RequestId },
   ): Promise<ElicitResult> {
+    const { signal, requestId } = extra;
+    const repeated = this.answering(client, requestId);
+    if (repeated) return repeated;
     const only = this.soleRequest(client);
     const sink = only && this.elicitSinks.get(only);
     if (sink) {
-      const { settled } = sink;
-      // The call's clock keeps running while a person reads the question, and once the call has
-      // settled nothing is waiting on the answer: the server has given up on it, or answered
-      // without it. A person who has not answered by then is a `cancel`.
-      const gone = new Promise<ElicitResult>((resolve) => {
-        if (settled.aborted) resolve(CANCEL);
-        settled.addEventListener("abort", () => resolve(CANCEL), { once: true });
-      });
-      const extra = { signal: AbortSignal.any([signal, settled]) };
-      return Promise.race([this.ask(sink.onElicit, serverId, params, extra), gone]);
+      const asked = this.askForCall(sink, serverId, params, signal);
+      sink.asked.set(requestId, asked);
+      return asked;
     }
-    if (this.onElicit) return this.ask(this.onElicit, serverId, params, { signal });
+    if (this.onElicit) {
+      return this.ask(this.onElicit, serverId, params, signal, this.elicitTimeoutMs);
+    }
     // Declared for a host that answers per call, and no call can be named for this one.
-    return { action: "decline" };
+    return Promise.resolve({ action: "decline" });
   }
 
-  /** A handler, kept from throwing into the SDK's: a broken prompt is a `cancel`, not an error. */
+  /** The answer a call in flight on `client` is already giving to `requestId`, if one is. */
+  private answering(client: Client, requestId: RequestId): Promise<ElicitResult> | undefined {
+    for (const request of this.inFlight.get(client) ?? []) {
+      const asked = this.elicitSinks.get(request)?.asked.get(requestId);
+      if (asked) return asked;
+    }
+    return undefined;
+  }
+
+  /**
+   * One question put to the call it is attributed to, with that call's clock stopped while it
+   * waits where the call asked for that.
+   *
+   * @param sink The call.
+   * @param serverId The server asking.
+   * @param params The request.
+   * @param signal Aborts when the server gives up on the request.
+   * @returns The answer; `cancel` once the call has settled, or when the wait runs out.
+   */
+  private async askForCall(
+    sink: ElicitSink,
+    serverId: string,
+    params: ElicitRequestParams,
+    signal: AbortSignal,
+  ): Promise<ElicitResult> {
+    const { settled, deadline } = sink;
+    const handler = sink.onElicit ?? this.onElicit;
+    if (!handler) return { action: "decline" };
+    // Once the call has settled nothing is waiting on the answer: the server has given up on it,
+    // or answered without it. A person who has not answered by then is a `cancel`.
+    const gone = new Promise<ElicitResult>((resolve) => {
+      if (settled.aborted) resolve(CANCEL);
+      settled.addEventListener("abort", () => resolve(CANCEL), { once: true });
+    });
+    deadline?.pause();
+    try {
+      const ended = AbortSignal.any([signal, settled]);
+      return await Promise.race([this.ask(handler, serverId, params, ended, sink.timeoutMs), gone]);
+    } finally {
+      deadline?.resume();
+    }
+  }
+
+  /**
+   * A handler, kept from throwing into the SDK's: a broken prompt is a `cancel`, not an error.
+   *
+   * @param signal Aborts when the answer is no longer wanted.
+   * @param timeoutMs How long the answer may take, after which the server is answered `cancel`
+   *   and the handler's signal aborts. Absent, as long as `signal` allows.
+   */
   private async ask(
     handler: ElicitHandler,
     serverId: string,
     params: ElicitRequestParams,
-    extra: { signal: AbortSignal },
+    signal: AbortSignal,
+    timeoutMs?: number,
   ): Promise<ElicitResult> {
+    const expiry = timeoutMs == null ? undefined : AbortSignal.timeout(timeoutMs);
+    const late = new Promise<ElicitResult>((resolve) => {
+      expiry?.addEventListener("abort", () => resolve(CANCEL), { once: true });
+    });
     try {
-      return await handler(serverId, params, extra);
+      const extra = { signal: expiry ? AbortSignal.any([signal, expiry]) : signal };
+      return await Promise.race([handler(serverId, params, extra), late]);
     } catch (error) {
       this.log.error?.(`[mcp] ${serverId}: elicitation handler threw: ${errorMessage(error)}`);
       return CANCEL;
@@ -2524,6 +2594,8 @@ export class McpPool {
       cache: useCache = true,
       onLog,
       onElicit,
+      pauseTimeoutOnElicit = false,
+      elicitTimeoutMs = this.elicitTimeoutMs,
     } = options;
     const allowed = scope(servers);
     // Resolved by the whole qualified name rather than by splitting it: `qualify` shortens names
@@ -2634,6 +2706,15 @@ export class McpPool {
     // One for the call rather than one per attempt, so a redial carries the count and the cap
     // across the second request instead of granting the server a fresh allowance.
     const sink: LogSink | undefined = onLog ? { onLog, heard: 0, dropped: 0, worst: 0 } : undefined;
+    // A clock the SDK's own timer cannot be: one that stops while a question waits. Started with
+    // the first request rather than here, so the connect before it is not spent from it, and
+    // shared by a redial's, so a second attempt is not a fresh allowance.
+    let deadline: PausableDeadline | undefined;
+    const startDeadline = () =>
+      pausableDeadline(
+        timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+        () => new Error(`"${qualifiedName}" ran out of time`),
+      );
     const result = await this.attempt(
       found.serverId,
       client,
@@ -2645,6 +2726,12 @@ export class McpPool {
         throw refusal("unknown-tool", found.serverId);
       },
       (client) => {
+        if (pauseTimeoutOnElicit) deadline ??= startDeadline();
+        const signals = [signal, deadline?.signal].filter((one) => one !== undefined);
+        const requestSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+        // The pausable clock is the call's limit, so the SDK's own, which cannot stop for a
+        // question, is pushed past it.
+        const requestTimeout = deadline ? LONGEST_TIMER_MS : timeoutMs;
         const request = client.callTool(
           { name: found.tool.name, arguments: args },
           undefined,
@@ -2653,10 +2740,10 @@ export class McpPool {
           // `resetTimeoutOnProgress`: a long call that reports progress is still cut off at this
           // number. The alternative is a bound a server can hold open indefinitely by talking, which
           // is not a bound. A consumer that wants the other reading has `client()`.
-          signal || timeoutMs != null
+          requestSignal || requestTimeout != null
             ? {
-                ...(signal ? { signal } : {}),
-                ...(timeoutMs != null ? { timeout: timeoutMs } : {}),
+                ...(requestSignal ? { signal: requestSignal } : {}),
+                ...(requestTimeout != null ? { timeout: requestTimeout } : {}),
               }
             : undefined,
         );
@@ -2665,11 +2752,15 @@ export class McpPool {
         if (sink) this.logSinks.set(request, sink);
         // Per attempt, so a redial's request answers its own elicitations, and a wait on the first
         // ends with the first.
-        if (onElicit) {
+        if (onElicit || pauseTimeoutOnElicit) {
           const settled = new AbortController();
           const end = () => settled.abort();
           request.then(end, end);
-          this.elicitSinks.set(request, { onElicit, settled: settled.signal });
+          this.elicitSinks.set(request, {
+            ...defined({ onElicit, deadline, timeoutMs: elicitTimeoutMs }),
+            settled: settled.signal,
+            asked: new Map(),
+          });
         }
         return request;
       },
@@ -2685,9 +2776,13 @@ export class McpPool {
             cause: signal.reason,
           });
         }
-        // The SDK's own timeout, coded: a caller deciding whether to retry should not have to
-        // recognise "MCP error -32001" to find out the tool was merely slow.
-        if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
+        // The SDK's own timeout, or the pausable clock standing in for it, coded: a caller
+        // deciding whether to retry should not have to recognise "MCP error -32001" to find out
+        // the tool was merely slow.
+        const timedOut =
+          (deadline && abortedBy(deadline.signal, error)) ||
+          (error instanceof McpError && error.code === ErrorCode.RequestTimeout);
+        if (timedOut) {
           throw new McpPoolError(
             "timeout",
             `"${qualifiedName}" timed out after ${timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS}ms`,
@@ -2702,6 +2797,7 @@ export class McpPool {
         throw error;
       })
       .finally(() => {
+        deadline?.stop();
         if (writes) results.clear(found.serverId);
         if (sink) this.summarise(sink);
       });

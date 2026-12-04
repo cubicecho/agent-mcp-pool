@@ -41,8 +41,26 @@ A question goes to the first of these:
 
 The SDK does not say which call a question belongs to, so with two requests running on one server neither call's handler is asked.
 
+A question the server sends again under the same request id, as a resumed stream replays it, gets the first one's answer while that call runs. The handler is asked once.
+
 ## Timeouts
 
-The call's timeout keeps running while a person answers, so pass a longer `timeoutMs`, or set the row's `callTimeoutMs`. When the call settles first, its handler's `signal` aborts and the server is answered `cancel`.
+The call's timeout keeps running while a person answers, unless the call sets `pauseTimeoutOnElicit`. Then the clock stops while a question attributed to the call waits, and runs on with what was left once it is answered. That question goes to the call's `onElicit`, else the pool's.
+
+```ts
+import type { ElicitHandler, McpPool } from "@cubicecho/agent-mcp-pool";
+
+export const remove = (pool: McpPool, path: string, ask: ElicitHandler) =>
+  pool.call("files__delete", { path }, {
+    timeoutMs: 30_000, // the tool's own work
+    pauseTimeoutOnElicit: true, // a person reading the question is not the tool being slow
+    elicitTimeoutMs: 10 * 60_000, // how long one question may wait
+    onElicit: ask,
+  });
+```
+
+`elicitTimeoutMs` bounds one question's wait: past it, the handler's `signal` aborts and the server is answered `cancel`. Set it on the pool for every question, or on a call for the questions that call answers. Without it, a paused call waits on a person until its `signal` aborts.
+
+When the call settles first, its handler's `signal` aborts and the server is answered `cancel`. A paused call that runs out of time on its own work still fails with `timeout`.
 
 The pool does not offer roots or sampling.

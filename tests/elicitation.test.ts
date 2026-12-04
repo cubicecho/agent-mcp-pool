@@ -1,6 +1,8 @@
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, expect, test, vi } from "vitest";
 import type { McpPool } from "../src/pool.ts";
-import { echoServer, makePool, memoryRow } from "../src/testing/index.ts";
+import { type ConnectableServer, echoServer, makePool, memoryRow } from "../src/testing/index.ts";
 
 let pool: McpPool | undefined;
 afterEach(async () => {
@@ -137,4 +139,177 @@ test("a call's handler that throws is logged and answered cancel", async () => {
   expect(error).toHaveBeenCalledWith(
     expect.stringMatching(/echo: elicitation handler threw: no prompt here/),
   );
+});
+
+/** An `onElicit` that answers `name` after `ms`, as a person reading the question would. */
+const answersAfter =
+  (ms: number, name = "Ada") =>
+  async () => {
+    await new Promise((done) => setTimeout(done, ms));
+    return { action: "accept" as const, content: { name } };
+  };
+
+test("pauseTimeoutOnElicit stops the call's clock while its question waits", async () => {
+  pool = makePool({ servers, elicitation: true });
+  await pool.sync([memoryRow("echo")]);
+  const text = await pool.call(
+    "echo__echo",
+    { elicit: "slow reader?" },
+    { onElicit: answersAfter(300), timeoutMs: 150, pauseTimeoutOnElicit: true },
+  );
+  expect(answered(text)).toEqual({ action: "accept", content: { name: "Ada" } });
+});
+
+test("without pauseTimeoutOnElicit the same wait runs the call out of time", async () => {
+  pool = makePool({ servers, elicitation: true });
+  await pool.sync([memoryRow("echo")]);
+  await expect(
+    pool.call(
+      "echo__echo",
+      { elicit: "slow reader?" },
+      { onElicit: answersAfter(300), timeoutMs: 150 },
+    ),
+  ).rejects.toMatchObject({ code: "timeout", timeoutMs: 150 });
+});
+
+test("a paused clock still runs out on the tool's own work, as a timeout", async () => {
+  pool = makePool({ servers, elicitation: true });
+  await pool.sync([memoryRow("echo")]);
+  await expect(
+    pool.call(
+      "echo__echo",
+      { sleepMs: 300, elicit: "too late?" },
+      { onElicit: answersAfter(0), timeoutMs: 100, pauseTimeoutOnElicit: true },
+    ),
+  ).rejects.toMatchObject({ code: "timeout", timeoutMs: 100 });
+});
+
+test("a paused call stopped by its signal is aborted, not timed out", async () => {
+  pool = makePool({ servers, elicitation: true });
+  await pool.sync([memoryRow("echo")]);
+  const stop = new AbortController();
+  const call = pool.call(
+    "echo__echo",
+    { elicit: "anyone?" },
+    {
+      onElicit: () => new Promise<never>(() => {}),
+      signal: stop.signal,
+      timeoutMs: 100,
+      pauseTimeoutOnElicit: true,
+    },
+  );
+  setTimeout(() => stop.abort(new Error("stopped")), 200);
+  await expect(call).rejects.toMatchObject({ code: "aborted" });
+});
+
+test("pauseTimeoutOnElicit with no handler of the call's own pauses for the pool-wide one", async () => {
+  pool = makePool({ servers, onElicit: answersAfter(300, "pool") });
+  await pool.sync([memoryRow("echo")]);
+  const text = await pool.call(
+    "echo__echo",
+    { elicit: "whose?" },
+    { timeoutMs: 150, pauseTimeoutOnElicit: true },
+  );
+  expect(answered(text)).toEqual({ action: "accept", content: { name: "pool" } });
+});
+
+test("a call's elicitTimeoutMs answers cancel when nobody answers in time, and aborts the handler", async () => {
+  pool = makePool({ servers, elicitation: true });
+  await pool.sync([memoryRow("echo")]);
+  let seen: AbortSignal | undefined;
+  const onElicit = (_id: string, _params: unknown, { signal }: { signal: AbortSignal }) => {
+    seen = signal;
+    return new Promise<never>(() => {});
+  };
+  const text = await pool.call(
+    "echo__echo",
+    { elicit: "still there?" },
+    { onElicit, elicitTimeoutMs: 50, pauseTimeoutOnElicit: true },
+  );
+  expect(answered(text)).toEqual({ action: "cancel" });
+  expect(seen?.aborted).toBe(true);
+});
+
+test("the pool's elicitTimeoutMs bounds the pool-wide handler", async () => {
+  pool = makePool({ servers, onElicit: () => new Promise<never>(() => {}), elicitTimeoutMs: 50 });
+  await pool.sync([memoryRow("echo")]);
+  expect(answered(await pool.call("echo__echo", { elicit: "anyone?" }))).toEqual({
+    action: "cancel",
+  });
+});
+
+test("a call's elicitTimeoutMs outranks the pool's", async () => {
+  pool = makePool({ servers, elicitation: true, elicitTimeoutMs: 20 });
+  await pool.sync([memoryRow("echo")]);
+  const text = await pool.call(
+    "echo__echo",
+    { elicit: "patient?" },
+    { onElicit: answersAfter(100), elicitTimeoutMs: 1000 },
+  );
+  expect(answered(text).action).toBe("accept");
+});
+
+/**
+ * A server that asks the same question twice under one request id, as a stream that is resumed
+ * replays it, and answers the call with both replies.
+ */
+const repeatingServer = (): ConnectableServer => ({
+  async connect(transport: Transport) {
+    const replies: unknown[] = [];
+    let callId: number | string | undefined;
+    const send = (message: JSONRPCMessage) => void transport.send(message);
+    transport.onmessage = (message) => {
+      if ("method" in message && "id" in message) {
+        if (message.method === "initialize") {
+          const protocolVersion = message.params?.protocolVersion;
+          send({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: "rep", version: "0" },
+            },
+          });
+        } else if (message.method === "tools/list") {
+          const inputSchema = { type: "object", properties: {} };
+          send({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { tools: [{ name: "ask", inputSchema }] },
+          });
+        } else if (message.method === "tools/call") {
+          callId = message.id;
+          const question = {
+            jsonrpc: "2.0" as const,
+            id: "question-1",
+            method: "elicitation/create",
+            params: {
+              message: "once or twice?",
+              requestedSchema: { type: "object", properties: { name: { type: "string" } } },
+            },
+          };
+          send(question);
+          send(question);
+        }
+      } else if ("result" in message && message.id === "question-1") {
+        replies.push(message.result);
+        if (replies.length === 2 && callId !== undefined) {
+          const text = JSON.stringify(replies);
+          send({ jsonrpc: "2.0", id: callId, result: { content: [{ type: "text", text }] } });
+        }
+      }
+    };
+    await transport.start();
+  },
+});
+
+test("a question repeated under the same request id is asked once and answered twice", async () => {
+  pool = makePool({ servers: { rep: repeatingServer }, elicitation: true });
+  await pool.sync([memoryRow("rep")]);
+  const onElicit = vi.fn(answersAfter(50, "Ada"));
+  const text = await pool.call("rep__ask", {}, { onElicit });
+  const reply = { action: "accept", content: { name: "Ada" } };
+  expect(JSON.parse(text)).toEqual([reply, reply]);
+  expect(onElicit).toHaveBeenCalledOnce();
 });
