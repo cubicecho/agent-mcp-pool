@@ -1,4 +1,4 @@
-import { CallToolRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@modelcontextprotocol/client";
 import { afterEach, expect, test } from "vitest";
 import type { McpPool } from "../src/pool.ts";
 import { echoServer, makePool, memoryRow } from "../src/testing/index.ts";
@@ -31,14 +31,15 @@ const WORST = { readsOnly: false, idempotent: false, destructive: true };
 /** A pool over one server offering `TOOLS`, counting what it is really asked. */
 async function notes(row: Partial<HttpServerConfig> = { trustAnnotations: true }, options = {}) {
   const asked: string[] = [];
-  const build = () => {
-    const server = echoServer({ tools: TOOLS });
-    server.setRequestHandler(CallToolRequestSchema, (request) => {
-      asked.push(request.params.name);
-      return { content: [{ type: "text", text: `${request.params.name}#${asked.length}` }] };
+  const build = () =>
+    echoServer({
+      tools: TOOLS,
+      handlers: (server) =>
+        server.server.setRequestHandler("tools/call", (request) => {
+          asked.push(request.params.name);
+          return { content: [{ type: "text", text: `${request.params.name}#${asked.length}` }] };
+        }),
     });
-    return server;
-  };
   pool = makePool({ servers: { notes: build }, ...options });
   await pool.sync([memoryRow("notes", row)]);
   return { pool, asked };

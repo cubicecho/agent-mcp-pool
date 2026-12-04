@@ -1,12 +1,18 @@
-import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type {
   ElicitRequestParams,
   ElicitResult,
+  FetchLike,
   LoggingLevel,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/client";
 import type { ResultCacheOptions } from "./result-cache.ts";
 import type { TransportFactory } from "./transport.ts";
-import type { HookOutcome, McpServerConfig, ServerLogEntry, ToolsCache } from "./types.ts";
+import type {
+  HookOutcome,
+  McpServerConfig,
+  ProtocolNegotiation,
+  ServerLogEntry,
+  ToolsCache,
+} from "./types.ts";
 
 /**
  * What a pool and its methods are told: the constructor's options and each call's.
@@ -202,6 +208,12 @@ export interface McpPoolOptions {
    * one, since a server takes the declaration as a promise.
    */
   elicitationModes?: ("form" | "url")[];
+  /**
+   * How each connection picks its protocol revision: `auto` (the default) speaks 2026-07-28 to a
+   * server that offers it and 2025 to the rest; `legacy` speaks 2025 only. `state()` reports what
+   * each server settled on as `era`. See `ProtocolNegotiation`.
+   */
+  protocol?: ProtocolNegotiation;
   /**
    * Register servers without connecting them; connect on first use instead.
    *
@@ -457,12 +469,12 @@ export interface CallOptions {
    * Answers the elicitations this call causes, ahead of `McpPoolOptions.onElicit`. The pool must
    * declare the capability for a server to ask at all: set `onElicit` or `elicitation` on it.
    *
-   * Attributed by elimination, as `onLog` is: SDK 1.30 tells a client's request handler nothing
-   * of which request a server→client request belongs to, so an elicitation is this call's when
-   * this call is the only request the pool has in flight on that connection. With two in flight
-   * it goes to the pool-wide handler, and with none of those it is declined. Under the
-   * 2026-07-28 revision's multi round-trip requests the question comes back on the call itself;
-   * the SDK speaks 2025-11-25 at newest, so that route is not taken yet.
+   * Attributed by elimination, as `onLog` is: the SDK tells a client's request handler nothing of
+   * which call a question belongs to, on either era, so an elicitation is this call's when this
+   * call is the only request the pool has in flight on that connection. With two in flight it
+   * goes to the pool-wide handler, and with none of those it is declined. A 2025 server asks with
+   * a request of its own while the call runs; a 2026-07-28 one answers the call with an input
+   * request, which the SDK puts to the same handler before sending the call again.
    *
    * The call's timeout keeps running while a person answers, unless `pauseTimeoutOnElicit` is
    * set; otherwise pass a longer `timeoutMs` for a call that may wait on one. When the call

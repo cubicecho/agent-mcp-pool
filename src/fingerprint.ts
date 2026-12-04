@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/client";
 import { canonicalJson } from "./shape.ts";
 import type { McpServerConfig } from "./types.ts";
 

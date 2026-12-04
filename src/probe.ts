@@ -1,11 +1,11 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { Client } from "@modelcontextprotocol/client";
 import { dial } from "./dial.ts";
 import { errorMessage } from "./errors.ts";
 import { toolsFingerprint } from "./fingerprint.ts";
 import { defined } from "./shape.ts";
 import type { TransportFactory, TransportOptions } from "./transport.ts";
 import { createTransport, readStderrTail } from "./transport.ts";
-import type { ClientIdentity, McpConnection, McpProbe } from "./types.ts";
+import type { ClientIdentity, McpConnection, McpProbe, ProtocolNegotiation } from "./types.ts";
 import { DEFAULT_CLIENT_NAME, POOL_VERSION } from "./version.ts";
 
 /** What a probe takes from the caller: the child's environment, and its patience. */
@@ -23,6 +23,8 @@ export interface ProbeOptions extends TransportOptions {
   timeoutMs?: number;
   /** Builds the transport instead of `createTransport` — see `TransportFactory`. */
   createTransport?: TransportFactory;
+  /** How the probe picks its protocol revision, as `McpPoolOptions.protocol`. Defaults to `auto`. */
+  protocol?: ProtocolNegotiation;
 }
 
 /**
@@ -47,16 +49,21 @@ export async function probe(
   client: string | ClientIdentity = DEFAULT_CLIENT_NAME,
   // The same environment policy as the pool: a probe that hands the child a different
   // environment answers a question nobody asked.
-  { timeoutMs, createTransport: build = createTransport, ...transportOptions }: ProbeOptions = {},
+  {
+    timeoutMs,
+    createTransport: build = createTransport,
+    protocol = "auto",
+    ...transportOptions
+  }: ProbeOptions = {},
 ): Promise<McpProbe> {
   // One argument rather than a name and a version side by side: two adjacent strings are two
   // arguments a caller can transpose, and a probe under `1.4.0-probe/my-gateway` is a mistake
   // only the dialled server ever sees.
   const identity = typeof client === "string" ? { name: client } : client;
-  const mcpClient = new Client({
-    name: `${identity.name}-probe`,
-    version: identity.version ?? POOL_VERSION,
-  });
+  const mcpClient = new Client(
+    { name: `${identity.name}-probe`, version: identity.version ?? POOL_VERSION },
+    { versionNegotiation: { mode: protocol } },
+  );
   let stderrTail = () => "";
   try {
     const transport = build(config, transportOptions);
@@ -83,6 +90,7 @@ export async function probe(
       // A cached read of the handshake this probe already made. What a row offers is not only its
       // tool list: a server's instructions are what its tools are for.
       instructions: mcpClient.getInstructions() ?? "",
+      era: mcpClient.getProtocolEra(),
     };
   } catch (error) {
     return {

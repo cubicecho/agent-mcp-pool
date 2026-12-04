@@ -30,7 +30,9 @@ It lists `ping`, `echo`, `add` and `read` (`ECHO_TOOLS`), and answers `name({...
 | `structured` | answers `structuredContent`, mirrored as text |
 | `elicit` | asks the client for a `name`, and answers with the reply |
 
-`echoServer({ tools, instructions })` lists other tools and sends instructions.
+`echoServer({ tools, instructions })` lists other tools and sends instructions. It speaks both protocol eras, and settles on 2026-07-28; `legacyOnly: true` serves only the 2025 handshake. Run MCP tests on both. `handlers(server)` runs on each instance after the echo handlers, to replace one, and `.live` is the instance serving the latest connection, for `sendToolListChanged()`.
+
+`echoServerFactory(options)` is the same server as an `@cubicecho/mcp-host` factory, to serve over HTTP: `createMcpHttpHandler(echoServerFactory())`.
 
 ## Your own pool options
 
@@ -49,7 +51,7 @@ export const pool = new McpPool({
 
 ## A real child
 
-`echoServerPath` is a stdio script serving the same tools. `MCP_ECHO_INSTRUCTIONS` in its `env` sets its instructions.
+`echoServerPath` is a stdio script serving the same tools, on both eras. `MCP_ECHO_INSTRUCTIONS` in its `env` sets its instructions.
 
 ```ts
 import type { StdioServerConfig } from "@cubicecho/agent-mcp-pool";

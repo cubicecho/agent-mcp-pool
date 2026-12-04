@@ -7,15 +7,21 @@
  */
 
 import { fileURLToPath } from "node:url";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
-  CallToolRequestSchema,
+  createMcpServer,
+  inputRequired,
+  type McpServer,
+  type McpServerFactory,
+} from "@cubicecho/mcp-host";
+import { serveStdio } from "@cubicecho/mcp-host/stdio";
+import {
   type CallToolResult,
-  ListToolsRequestSchema,
+  type ElicitResult,
+  InMemoryTransport,
+  type InputRequiredResult,
   type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+  type Transport,
+} from "@modelcontextprotocol/client";
 import type { McpPoolOptions } from "../options.ts";
 import { McpPool } from "../pool.ts";
 import type { TransportFactory } from "../transport.ts";
@@ -59,8 +65,86 @@ export const ECHO_TOOLS: Tool[] = [
 export interface EchoServerOptions {
   /** The tools to list instead of `ECHO_TOOLS`. Every one answers the same way. */
   tools?: Tool[];
-  /** Sent in `initialize`, as a server's own guidance for a model. */
+  /** Sent in the handshake, as a server's own guidance for a model. */
   instructions?: string;
+  /**
+   * Serve only the 2025 `initialize` handshake, as a server on an SDK from before 2026 does: a 2026-07-28
+   * probe goes unanswered, and the client falls back. Absent, the server speaks both eras and a
+   * client settles on 2026-07-28.
+   */
+  legacyOnly?: boolean;
+  /**
+   * Runs on every server instance after the echo handlers are set, so a test can replace one:
+   * `(server) => server.server.setRequestHandler("tools/list", ...)`.
+   */
+  handlers?: (server: McpServer) => void;
+}
+
+/** An echo server: connectable once per connection, with its live instance in reach. */
+export interface EchoServer extends ConnectableServer {
+  /**
+   * The instance serving the most recent connection, once one has connected: for a test that
+   * changes a handler mid-run, or announces a change with `sendToolListChanged()`.
+   */
+  readonly live: McpServer | undefined;
+}
+
+/** The elicitation the `elicit` argument asks for, by the key its answer comes back under. */
+const ELICIT_KEY = "name";
+
+/**
+ * Answers one echo call.
+ *
+ * @param name The tool called.
+ * @param args Its arguments.
+ * @param inputResponses Answers to an earlier round's input requests, on a call sent again.
+ * @param toolCount How many tools the server lists, for `structured`.
+ * @returns The result, or a request for the input `elicit` asks for.
+ */
+async function answerEcho(
+  name: string,
+  args: Record<string, unknown>,
+  inputResponses: Record<string, unknown> | undefined,
+  toolCount: number,
+): Promise<CallToolResult | InputRequiredResult> {
+  if (args.sleepMs) await new Promise((done) => setTimeout(done, Number(args.sleepMs)));
+  if (args.fail) {
+    const text = typeof args.fail === "string" ? args.fail : "the tool failed on purpose";
+    return { content: [{ type: "text", text }], isError: true };
+  }
+  if (args.elicit) {
+    // Asked as an input request, which the SDK turns into a server→client request for a 2025
+    // client and leaves in the result for a 2026-07-28 one; either way the call comes back here
+    // with the answer.
+    const answer = inputResponses?.[ELICIT_KEY] as ElicitResult | undefined;
+    if (answer?.action === undefined) {
+      return inputRequired({
+        inputRequests: {
+          [ELICIT_KEY]: inputRequired.elicit({
+            message: String(args.elicit),
+            requestedSchema: {
+              type: "object",
+              properties: { name: { type: "string" } },
+              required: ["name"],
+            },
+          }),
+        },
+      });
+    }
+    const reply = { action: answer.action, ...(answer.content ? { content: answer.content } : {}) };
+    return { content: [{ type: "text", text: `elicit(${JSON.stringify(reply)})` }] };
+  }
+  if (args.empty) return { content: [] };
+  if (args.image) return { content: [{ type: "image", data: "aGk=", mimeType: "image/png" }] };
+  if (args.repeat) return { content: [{ type: "text", text: "x".repeat(Number(args.repeat)) }] };
+  if (args.structured) {
+    const structuredContent = { greeting: "hello", tools: toolCount };
+    return {
+      content: [{ type: "text", text: JSON.stringify(structuredContent, null, 2) }],
+      structuredContent,
+    };
+  }
+  return { content: [{ type: "text", text: `${name}(${JSON.stringify(args)})` }] };
 }
 
 /**
@@ -72,48 +156,65 @@ export interface EchoServerOptions {
  * `structuredContent` with its JSON mirrored in a text block, and `elicit` asks the client for a
  * `name` with that message and answers `elicit(<the client's reply>)`.
  *
- * @param options Which tools to list, and the instructions to send.
- * @returns An unconnected server. One per connection: an SDK server connects once.
+ * Built on `@cubicecho/mcp-host`, and listed and called by hand rather than through
+ * `registerTool`, so any tool list is served as given, unvalidated.
+ *
+ * @param options Which tools to list, the instructions to send, and which eras to speak.
+ * @returns An unconnected server. One per connection.
  */
-export function echoServer({ tools = ECHO_TOOLS, instructions }: EchoServerOptions = {}): Server {
-  const server = new Server(
-    { name: "echo", version: "0.0.1" },
-    { capabilities: { tools: {} }, instructions },
-  );
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
-  server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
-    const args = request.params.arguments ?? {};
-    if (args.sleepMs) await new Promise((done) => setTimeout(done, Number(args.sleepMs)));
-    if (args.fail) {
-      const text = typeof args.fail === "string" ? args.fail : "the tool failed on purpose";
-      return { content: [{ type: "text", text }], isError: true };
-    }
-    if (args.elicit) {
-      const reply = await server.elicitInput({
-        message: String(args.elicit),
-        requestedSchema: {
-          type: "object",
-          properties: { name: { type: "string" } },
-          required: ["name"],
-        },
-      });
-      return { content: [{ type: "text", text: `elicit(${JSON.stringify(reply)})` }] };
-    }
-    if (args.empty) return { content: [] };
-    if (args.image) return { content: [{ type: "image", data: "aGk=", mimeType: "image/png" }] };
-    if (args.repeat) return { content: [{ type: "text", text: "x".repeat(Number(args.repeat)) }] };
-    if (args.structured) {
-      const structuredContent = { greeting: "hello", tools: tools.length };
-      return {
-        content: [{ type: "text", text: JSON.stringify(structuredContent, null, 2) }],
-        structuredContent,
-      };
-    }
-    return {
-      content: [{ type: "text", text: `${request.params.name}(${JSON.stringify(args)})` }],
-    };
+export function echoServer({ legacyOnly = false, ...options }: EchoServerOptions = {}): EchoServer {
+  let live: McpServer | undefined;
+  const factory = echoServerFactory({
+    ...options,
+    handlers: (server) => {
+      options.handlers?.(server);
+      live = server;
+    },
   });
-  return server;
+  return {
+    get live() {
+      return live;
+    },
+    async connect(transport) {
+      if (legacyOnly) {
+        await (await factory({ era: "legacy" })).connect(transport);
+        return;
+      }
+      serveStdio(factory, { transport });
+    },
+  };
+}
+
+/**
+ * The echo server as an `@cubicecho/mcp-host` factory, for a test that serves it some other way:
+ * over HTTP with `createMcpHttpHandler(echoServerFactory())`, say, which answers both eras.
+ *
+ * @param options As `echoServer`'s, less `legacyOnly`: which eras are served is the host's choice.
+ * @returns A factory that builds one echo server per call.
+ */
+export function echoServerFactory({
+  tools = ECHO_TOOLS,
+  instructions,
+  handlers,
+}: Omit<EchoServerOptions, "legacyOnly"> = {}): McpServerFactory {
+  return createMcpServer({
+    name: "echo",
+    version: "0.0.1",
+    instructions,
+    capabilities: { tools: { listChanged: true } },
+    register(server) {
+      server.server.setRequestHandler("tools/list", () => ({ tools }));
+      server.server.setRequestHandler("tools/call", (request, ctx) =>
+        answerEcho(
+          request.params.name,
+          request.params.arguments ?? {},
+          ctx.mcpReq.inputResponses,
+          tools.length,
+        ),
+      );
+      handlers?.(server);
+    },
+  });
 }
 
 /** Anything that connects to a transport the way an SDK `Server` or `McpServer` does. */

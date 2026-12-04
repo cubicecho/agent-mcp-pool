@@ -1,13 +1,14 @@
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
   LoggingLevel,
+  OAuthClientProvider,
   Prompt,
+  ProtocolEra,
   Resource,
-  ResourceTemplate,
+  ResourceTemplateType as ResourceTemplate,
   ServerCapabilities,
   Tool,
   ToolAnnotations,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/client";
 import type { McpPoolErrorCode } from "./errors.ts";
 
 /**
@@ -521,6 +522,14 @@ export interface McpServerState {
    * error round trip per server per surface, or not offering the surface at all.
    */
   capabilities?: ServerCapabilities;
+  /**
+   * The protocol era the last handshake settled on: `modern` for the 2026-07-28 revision, served
+   * per request, or `legacy` for a 2025 `initialize` session. Absent where `capabilities` is.
+   *
+   * What a server can do differs between them: a `legacy` one may take `logging/setLevel` and
+   * push notifications unasked; a `modern` one has neither, and asks for input inside a call.
+   */
+  era?: ProtocolEra;
 }
 
 /**
@@ -596,7 +605,20 @@ export interface McpProbe {
    * one whose guidance says what its tools are for.
    */
   instructions: string;
+  /** The protocol era the handshake settled on, absent where the probe failed. */
+  era?: ProtocolEra;
 }
+
+/**
+ * How a connection picks its protocol revision.
+ *
+ * - `auto` asks the server with `server/discover` first, and speaks 2026-07-28 to one that
+ *   answers, the 2025 `initialize` handshake to anything else.
+ * - `legacy` skips the question and speaks 2025 only. For a stdio server that exits on a request
+ *   it does not know before `initialize`, which `auto` cannot connect to: the pool probes in the
+ *   one child it spawns, rather than in a second one spawned to be thrown away.
+ */
+export type ProtocolNegotiation = "auto" | "legacy";
 
 /**
  * One server's tools, without their JSON schemas — the cheap half of a tool definition.

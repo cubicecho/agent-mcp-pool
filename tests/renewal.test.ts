@@ -1,9 +1,4 @@
-import {
-  type CallToolResult,
-  ListToolsRequestSchema,
-  PingRequestSchema,
-  type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, Tool } from "@modelcontextprotocol/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { McpPoolOptions } from "../src/options.ts";
 import type { McpPool } from "../src/pool.ts";
@@ -34,23 +29,34 @@ const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
  * An in-memory server that counts what it is asked, whose tool list a test can edit without the
  * server saying so, and whose ping can be made to hang on chosen connections.
  *
+ * Served on the 2025 handshake only: `ping` is what these tests count, and the 2026-07-28 revision
+ * has none (the pool probes such a server with `server/discover` instead).
+ *
  * @param hangPing Given the connection's number, from 1, whether its pings go unanswered.
+ * @param answerPing What a ping that does not hang answers with, or throws.
  */
-function counted(hangPing: (connection: number) => boolean = () => false) {
+function counted(
+  hangPing: (connection: number) => boolean = () => false,
+  answerPing: () => object = () => ({}),
+) {
   const counts = { builds: 0, lists: 0, pings: 0 };
   const tools: Tool[] = [...ECHO_TOOLS];
   const build = () => {
     const connection = ++counts.builds;
-    const server = echoServer({ tools });
-    server.setRequestHandler(ListToolsRequestSchema, () => {
-      counts.lists += 1;
-      return { tools };
+    return echoServer({
+      tools,
+      legacyOnly: true,
+      handlers: (server) => {
+        server.server.setRequestHandler("tools/list", () => {
+          counts.lists += 1;
+          return { tools };
+        });
+        server.server.setRequestHandler("ping", () => {
+          counts.pings += 1;
+          return hangPing(connection) ? new Promise<never>(() => {}) : answerPing();
+        });
+      },
     });
-    server.setRequestHandler(PingRequestSchema, () => {
-      counts.pings += 1;
-      return hangPing(connection) ? new Promise<never>(() => {}) : {};
-    });
-    return server;
   };
   return { counts, tools, build };
 }
@@ -195,17 +201,14 @@ test("a quiet connection that does not answer its ping is redialled, and the cal
 });
 
 test("a server that answers a ping with an error is alive", async () => {
-  const server = counted();
-  pool = makePool({
-    servers: {
-      first: () => {
-        const built = server.build();
-        built.setRequestHandler(PingRequestSchema, () => {
-          throw new Error("no pings here");
-        });
-        return built;
-      },
+  const server = counted(
+    () => false,
+    () => {
+      throw new Error("no pings here");
     },
+  );
+  pool = makePool({
+    servers: { first: server.build },
     pingTimeoutMs: 50,
   });
   await pool.sync([memoryRow("first")]);

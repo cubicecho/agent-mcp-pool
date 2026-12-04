@@ -73,7 +73,7 @@ export const proxied = (viaProxy: typeof fetch) => new McpPool({ fetch: viaProxy
 Give the row an `authProvider`, the SDK's `OAuthClientProvider`. The transport signs each request with its token and refreshes it:
 
 ```ts
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { OAuthClientProvider } from "@modelcontextprotocol/client";
 import type { McpPool } from "@cubicecho/agent-mcp-pool";
 
 export async function connect(pool: McpPool, authProvider: OAuthClientProvider) {

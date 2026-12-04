@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/client";
 import { labelOf, NAME_CHARS, slugOf } from "./namespace.ts";
 import { truncateText } from "./results.ts";
 import { defined, estimateTokens } from "./shape.ts";

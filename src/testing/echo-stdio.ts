@@ -1,10 +1,8 @@
 /**
- * `echoServer()` over stdio, as a script: what `echoServerPath` points at.
+ * `echoServer()` over stdio, as a script: what `echoServerPath` points at. Serves both eras.
  */
 
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { echoServer } from "./index.ts";
+import { serveStdio } from "@cubicecho/mcp-host/stdio";
+import { echoServerFactory } from "./index.ts";
 
-await echoServer({ instructions: process.env.MCP_ECHO_INSTRUCTIONS || undefined }).connect(
-  new StdioServerTransport(),
-);
+serveStdio(echoServerFactory({ instructions: process.env.MCP_ECHO_INSTRUCTIONS || undefined }));

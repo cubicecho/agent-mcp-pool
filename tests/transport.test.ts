@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage } from "@modelcontextprotocol/client";
 import { afterEach, expect, test } from "vitest";
 import { McpPool } from "../src/pool.ts";
 import { createTransport, keepAliveFetch, readStderrTail } from "../src/transport.ts";

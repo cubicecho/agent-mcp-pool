@@ -32,7 +32,7 @@ export const watch = (pool: McpPool, reload: (id: string) => void) =>
 
 `onNotification` hears every notification the SDK does not handle itself, with the id of the server that sent it, and returns a function that unsubscribes. A listener belongs to the pool, so it hears a server's startup and survives reconnects and `shutdown()`. One that throws is logged and skipped.
 
-The pool acts on `tools/list_changed` as well as forwarding it: it lists that server's tools again and reindexes, so `tools()`, `catalog()` and `call()` follow without a reconnect. A failed re-list keeps the old list.
+The pool acts on `tools/list_changed` as well as forwarding it: it lists that server's tools again and reindexes, so `tools()`, `catalog()` and `call()` follow without a reconnect. A failed re-list keeps the old list. A 2026-07-28 server sends list changes only on a `subscriptions/listen` stream: the pool opens one after connecting to a server that declares `listChanged`, and opens it again if the server drops it.
 
 ## A server's log, per call
 

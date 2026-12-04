@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import type OpenAI from "openai";
 import { afterAll, afterEach, expect, test, vi } from "vitest";
 import { McpPoolError } from "../src/errors.ts";

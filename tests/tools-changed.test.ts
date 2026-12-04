@@ -1,5 +1,5 @@
-import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer } from "@cubicecho/mcp-host";
+import type { Tool } from "@modelcontextprotocol/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { toolsFingerprint } from "../src/fingerprint.ts";
 import type { McpPool } from "../src/pool.ts";
@@ -25,17 +25,17 @@ const tool = (name: string, over: Partial<Tool> = {}): Tool => ({
 function changing(initial: Tool[] = ECHO_TOOLS) {
   // One array, edited in place: `echoServer` lists whatever it holds when it is asked.
   const tools = [...initial];
-  let live: Server | undefined;
+  let built: ReturnType<typeof echoServer> | undefined;
   return {
     build: () => {
-      live = echoServer({ tools });
-      return live;
+      built = echoServer({ tools });
+      return built;
     },
-    server: () => live as Server,
+    server: () => built?.live as McpServer,
     /** Replaces the list and sends `tools/list_changed`. */
     async set(next: Tool[]) {
       tools.splice(0, tools.length, ...next);
-      await live?.sendToolListChanged();
+      await built?.live?.sendToolListChanged();
     },
   };
 }
@@ -121,7 +121,7 @@ test("a re-list that fails leaves the tools the server had", async () => {
   });
   await pool.sync([memoryRow("first")]);
 
-  first.server().setRequestHandler(ListToolsRequestSchema, () => {
+  first.server().server.setRequestHandler("tools/list", () => {
     throw new Error("not just now");
   });
   await first.set([]);
@@ -138,7 +138,7 @@ test("a pool that does not index does not list on a change either", async () => 
   pool.onNotification((_id, notification) => heard.push(notification.method));
   await pool.sync([memoryRow("first")]);
   const list = vi.fn(() => ({ tools: [] }));
-  first.server().setRequestHandler(ListToolsRequestSchema, list);
+  first.server().server.setRequestHandler("tools/list", list);
 
   await first.set([tool("two")]);
   await vi.waitFor(() => expect(heard).toEqual(["notifications/tools/list_changed"]));

@@ -67,20 +67,30 @@
     "lint": "biome check .",
     "format": "biome check --write ."
   },
-  "peerDependencies": {
-    "@modelcontextprotocol/sdk": ">=1.30"
-  },
   "devDependencies": {
     "@biomejs/biome": "^2.5.11",
     "@cubicecho/agent-docs": "^0.2.0",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@cubicecho/mcp-host": "^1.0.0",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@types/node": "^26.4.0",
     "@vitest/coverage-v8": "^4.1.11",
     "openai": "^7.8.0",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "zod": "^4.2.0"
   },
   "dependencies": {
     "undici": "^7.30.0"
+  },
+  "peerDependencies": {
+    "@cubicecho/mcp-host": "^1.0.0",
+    "@modelcontextprotocol/client": "^2.4.0"
+  },
+  "peerDependenciesMeta": {
+    "@cubicecho/mcp-host": {
+      "optional": true
+    }
   }
 }

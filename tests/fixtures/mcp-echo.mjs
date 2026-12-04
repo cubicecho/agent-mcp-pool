@@ -1,17 +1,6 @@
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequestSchema,
-  CompleteRequestSchema,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListResourcesRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  SetLevelRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/server";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 // One line per process started. The pool is supposed to keep one child per configured server,
 // and nothing it exposes can tell one child from two — so the children say so themselves.
@@ -132,24 +121,24 @@ const pageDelay = () =>
 // easy case; this is the one that starts, so the client has a live child on the end of it, and
 // then leaves the handshake half-finished.
 if (process.env.MCP_ECHO_HANG_TOOLS) {
-  server.setRequestHandler(ListToolsRequestSchema, () => new Promise(() => {}));
+  server.setRequestHandler("tools/list", () => new Promise(() => {}));
 } else if (process.env.MCP_ECHO_ENDLESS_CURSOR) {
   // A fresh cursor every page, for ever. Worse than the stuck one: each cursor is new, so a
   // client remembering the ones it has seen never repeats and walks until something else stops it.
   let page = 0;
-  server.setRequestHandler(ListToolsRequestSchema, () => {
+  server.setRequestHandler("tools/list", () => {
     page += 1;
     return { tools: offered.slice(0, 1), nextCursor: `page-${page}` };
   });
 } else if (process.env.MCP_ECHO_STUCK_CURSOR) {
   // Hands back the cursor it was given, for ever. A client that follows cursors without noticing
   // pages forever, which is worse than either a short list or an error.
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
+  server.setRequestHandler("tools/list", () => ({
     tools: offered.slice(0, 1),
     nextCursor: "stuck",
   }));
 } else if (pageSize > 0) {
-  server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+  server.setRequestHandler("tools/list", async (request) => {
     await pageDelay();
     const start = Number(request.params?.cursor ?? 0);
     const next = start + pageSize;
@@ -159,12 +148,12 @@ if (process.env.MCP_ECHO_HANG_TOOLS) {
     };
   });
 } else {
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler("tools/list", async () => {
     await pageDelay();
     return { tools: offered };
   });
 }
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+server.setRequestHandler("tools/call", async (request) => {
   const args = request.params.arguments ?? {};
   // A tool that is slow rather than broken: the case a call timeout is for, and the one a connect
   // timeout says nothing about because the handshake already finished. Also what an abort cuts.
@@ -286,11 +275,11 @@ const resources = [
   { uri: "echo://long", name: "long", mimeType: "text/plain" },
   { uri: "echo://pixel", name: "pixel", mimeType: "image/png" },
 ];
-server.setRequestHandler(ListResourcesRequestSchema, (request) => {
+server.setRequestHandler("resources/list", (request) => {
   const { items, nextCursor } = paged(resources, request.params?.cursor);
   return { resources: items, ...(nextCursor ? { nextCursor } : {}) };
 });
-server.setRequestHandler(ReadResourceRequestSchema, (request) => {
+server.setRequestHandler("resources/read", (request) => {
   const { uri } = request.params;
   if (uri === "echo://pixel") {
     return { contents: [{ uri, mimeType: "image/png", blob: "aGk=" }] };
@@ -317,7 +306,7 @@ if (process.env.MCP_ECHO_TEMPLATES) {
     { uriTemplate: "echo://notes/{folder}/{note}", name: "note" },
     { uriTemplate: "echo://users/{id}", name: "user" },
   ];
-  server.setRequestHandler(ListResourceTemplatesRequestSchema, (request) => {
+  server.setRequestHandler("resources/templates/list", (request) => {
     const { items, nextCursor } = paged(templates, request.params?.cursor);
     return { resourceTemplates: items, ...(nextCursor ? { nextCursor } : {}) };
   });
@@ -329,14 +318,14 @@ if (process.env.MCP_ECHO_PROMPTS) {
     { name: "review", arguments: [{ name: "code" }] },
     { name: "picture" },
   ];
-  server.setRequestHandler(ListPromptsRequestSchema, (request) => {
+  server.setRequestHandler("prompts/list", (request) => {
     // The cursor it was handed, for ever — the circle the walk's guard is for.
     if (process.env.MCP_ECHO_STUCK_PROMPTS)
       return { prompts: prompts.slice(0, 1), nextCursor: "stuck" };
     const { items, nextCursor } = paged(prompts, request.params?.cursor);
     return { prompts: items, ...(nextCursor ? { nextCursor } : {}) };
   });
-  server.setRequestHandler(GetPromptRequestSchema, (request) => {
+  server.setRequestHandler("prompts/get", (request) => {
     const args = request.params.arguments ?? {};
     switch (request.params.name) {
       case "greet":
@@ -365,7 +354,7 @@ if (process.env.MCP_ECHO_PROMPTS) {
 
 // Every level the client set, one per line, so a test can see what was sent and how often.
 if (process.env.MCP_ECHO_LOGGING) {
-  server.setRequestHandler(SetLevelRequestSchema, (request) => {
+  server.setRequestHandler("logging/setLevel", (request) => {
     if (process.env.MCP_ECHO_LEVEL_LOG)
       appendFileSync(process.env.MCP_ECHO_LEVEL_LOG, `${request.params.level}\n`);
     return {};
@@ -373,7 +362,7 @@ if (process.env.MCP_ECHO_LOGGING) {
 }
 
 if (process.env.MCP_ECHO_COMPLETIONS) {
-  server.setRequestHandler(CompleteRequestSchema, (request) => {
+  server.setRequestHandler("completion/complete", (request) => {
     const { ref, argument, context } = request.params;
     // A note is completed inside the folder already chosen, which is what `context` is for.
     if (ref.type === "ref/resource") {

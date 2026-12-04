@@ -1,5 +1,5 @@
-import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer } from "@cubicecho/mcp-host";
+import type { Tool } from "@modelcontextprotocol/client";
 import { afterEach, expect, test } from "vitest";
 import type { McpPool } from "../src/pool.ts";
 import { ResultCache } from "../src/result-cache.ts";
@@ -35,22 +35,24 @@ const TOOLS = [
  */
 function numbering(tools: Tool[] = TOOLS) {
   const asked: string[] = [];
-  let live: Server | undefined;
+  let built: ReturnType<typeof echoServer> | undefined;
   const build = () => {
-    const server = echoServer({ tools });
-    server.setRequestHandler(CallToolRequestSchema, (request) => {
-      asked.push(request.params.name);
-      const text = `${request.params.name}#${asked.length}`;
-      const link = { type: "resource_link" as const, uri: `notes://${text}`, name: text };
-      return {
-        content: [{ type: "text", text }, ...(request.params.arguments?.link ? [link] : [])],
-        isError: Boolean(request.params.arguments?.fail),
-      };
+    built = echoServer({
+      tools,
+      handlers: (server) =>
+        server.server.setRequestHandler("tools/call", (request) => {
+          asked.push(request.params.name);
+          const text = `${request.params.name}#${asked.length}`;
+          const link = { type: "resource_link" as const, uri: `notes://${text}`, name: text };
+          return {
+            content: [{ type: "text", text }, ...(request.params.arguments?.link ? [link] : [])],
+            isError: Boolean(request.params.arguments?.fail),
+          };
+        }),
     });
-    live = server;
-    return server;
+    return built;
   };
-  return { build, asked, tools, server: () => live as Server };
+  return { build, asked, tools, server: () => built?.live as McpServer };
 }
 
 /** A pool with a result cache over one numbering server whose row trusts its annotations. */

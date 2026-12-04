@@ -1,4 +1,4 @@
-import type { ResourceLink as SdkResourceLink } from "@modelcontextprotocol/sdk/types.js";
+import type { ResourceLink as SdkResourceLink } from "@modelcontextprotocol/client";
 import { expect, test } from "vitest";
 import { isToolError, resultLinks, resultText, truncateText } from "../src/results.ts";
 import type { ResourceLink } from "../src/types.ts";
