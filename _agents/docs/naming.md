@@ -7,11 +7,11 @@ A tool is offered as `<slug>__<tool name>`. `slug` defaults to the row's `id`, a
 1. Every character outside `A-Z a-z 0-9 _ -` becomes `_`, so `fs.read` on `files` is `files__fs_read`. OpenAI refuses a request with any other character in a tool name, and that refusal costs the model every other tool too.
 2. A name over 64 characters keeps its first 57 and ends in `_` and six hex digits of a SHA-256 of the whole name as the server gave it.
 
-A name that fits and needs no substitution is unchanged.
+A name that fits and needs no substitution is unchanged. `qualify(slug, tool)` builds a name by these rules, and `SEPARATOR` is the `__`.
 
-## Resolve a name rather than split it
+## Resolve a name, never split it
 
-Splitting at the first `__` is exact only for some names: a shortened name is a tool its server never had, a slug may contain `__`, and substituted characters cannot be put back. With a pool at hand, resolve the name whole:
+The first `__` is not a boundary: a shortened name is a tool its server never had, a slug may contain `__`, and substituted characters cannot be put back.
 
 ```ts
 import type { McpPool } from "@cubicecho/agent-mcp-pool";
@@ -22,26 +22,7 @@ export function origin(pool: McpPool, qualified: string) {
 }
 ```
 
-Without a pool, `splitQualified(name)` takes a name apart at its first `__`. It returns `undefined` for a name with nothing on one side of the separator, and for a name that may have been shortened. `qualify(slug, tool)` builds the name, and `isJoinableSlug(slug)` says whether a slug's names split back exactly: no `__`, no trailing `_`, and only `A-Z a-z 0-9 _ -`.
-
-```ts
-import { isJoinableSlug, qualify, splitQualified } from "@cubicecho/agent-mcp-pool";
-
-/** Checked when a slug is saved, so every name built from it splits back. */
-export const slugProblem = (slug: string) =>
-  isJoinableSlug(slug) ? undefined : `"${slug}" cannot be split back out of its tools' names`;
-
-export const nameFor = (slug: string, tool: string) => qualify(slug, tool); // "files__fs_read" for fs.read
-
-export function serverOf(name: string, slugs: ReadonlySet<string>) {
-  const parts = splitQualified(name);
-  return parts && slugs.has(parts.slug) ? parts : undefined;
-}
-```
-
-The tool comes back as the model sees it, so `fs.read` comes back as `fs_read`. Match it against the server's tools with `qualify` when the name could hold such a character.
-
-In the other direction, with a pool, find a tool by its server's name in `state()` and read `qualified`:
+In the other direction, find a tool by its server's name in `state()` and read `qualified`:
 
 ```ts
 import type { McpPool } from "@cubicecho/agent-mcp-pool";

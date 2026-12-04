@@ -105,44 +105,6 @@ export function couldQualify(slug: string, qualified: string) {
   return prefix.startsWith(qualified.slice(0, NAME_LIMIT - HASH_LENGTH - 1));
 }
 
-/** A qualified name taken apart by `splitQualified`. */
-export interface QualifiedParts {
-  /** The namespace before the first `__`: a row's effective slug. */
-  slug: string;
-  /** Everything after it, as the model sees it. May itself hold `__`. */
-  tool: string;
-}
-
-/**
- * Takes a qualified name apart at its first `__`, where that gives back what `qualify` joined.
- *
- * For a name that has to be read without a pool to resolve it against: a worker naming a tool it
- * runs, a log line, a host routing a call to a server it holds. A pool's own call resolves the
- * name whole instead, which is exact for every name — see `McpPool.describe`.
- *
- * The split is exact when the slug passes `isJoinableSlug` and the tool's own name used only
- * `A-Z a-z 0-9 _ -`. A slug holding `__`, or ending in `_`, moves the boundary; a substituted
- * character cannot be put back, so `fs.read` comes back as `fs_read`.
- *
- * @param qualified A name `qualify` built, or one a model sent.
- * @returns The slug and the tool; `undefined` when there is no `__` with something on both sides,
- *   or when the name may have been shortened — 64 characters ending in `_` and six hex digits —
- *   since the split of a shortened name is a tool its server never had.
- */
-export function splitQualified(qualified: string): QualifiedParts | undefined {
-  const separatorAt = qualified.indexOf(SEPARATOR);
-  const tool = qualified.slice(separatorAt + SEPARATOR.length);
-  if (separatorAt <= 0 || tool === "" || mayBeShortened(qualified)) return undefined;
-  return { slug: qualified.slice(0, separatorAt), tool };
-}
-
-/**
- * Whether `qualify` may have cut this name to fit. A name exactly at the limit that happens to
- * end like a hash is counted too: refusing a split costs a lookup, and a wrong one a wrong call.
- */
-const mayBeShortened = (qualified: string) =>
-  qualified.length === NAME_LIMIT && TRUNCATED_TAIL.test(qualified);
-
 /**
  * Everything about a tool that its server's name decides.
  *

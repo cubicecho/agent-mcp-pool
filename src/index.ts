@@ -66,8 +66,7 @@ export {
   listAllResourceTemplates,
   listAllTools,
 } from "./listing.ts";
-export { isJoinableSlug } from "./namespace.ts";
-export { type QualifiedParts, qualify, SEPARATOR, splitQualified } from "./naming.ts";
+export { qualify, SEPARATOR } from "./naming.ts";
 export type {
   CallOptions,
   DescribeOptions,

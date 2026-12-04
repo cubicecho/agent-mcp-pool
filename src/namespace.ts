@@ -28,28 +28,6 @@ export function slugOf(config: Pick<McpServerConfig, "id" | "slug">) {
 }
 
 /**
- * Whether a slug's tool names can be taken apart again by `splitQualified`.
- *
- * `qualify` joins any slug, and the pool resolves every name whole, so nothing the pool does
- * needs this. A consumer that splits names does: a slug holding `__` puts the first one inside
- * the slug, and one ending in `_` lends that `_` to the separator after it (`a_` and `b` join as
- * `a___b`, which splits as `a` and `_b`). A substituted character is lost the same way, so the
- * slug must be made of what `qualify` leaves alone.
- *
- * @param slug An effective slug — see `slugOf`.
- * @returns False for an empty slug, one holding `__` or ending in `_`, or one with a character
- *   outside `A-Z a-z 0-9 _ -`.
- */
-export function isJoinableSlug(slug: string): boolean {
-  const holdsSeparator = slug.includes("__");
-  const lendsUnderscore = slug.endsWith("_");
-  return JOINABLE_CHARS.test(slug) && !holdsSeparator && !lendsUnderscore;
-}
-
-/** A non-empty slug of nothing but what `qualify` leaves alone. */
-const JOINABLE_CHARS = new RegExp(`^[${NAME_CHARS}]+$`);
-
-/**
  * What an operator calls this server: its `label`, or the namespace its tools live under.
  *
  * The same fallback as `slugOf` and for the same reason — it was written out at each site that
