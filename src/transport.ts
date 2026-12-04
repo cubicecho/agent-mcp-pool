@@ -5,6 +5,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { Agent } from "undici";
+import { ChildTransport, childEnvironment } from "./child-transport.ts";
 import type { McpConnection } from "./types.ts";
 
 /** How much of a child's stderr is kept. Enough for a stack trace, bounded for a chatty server. */
@@ -72,6 +73,20 @@ export interface TransportOptions {
    */
   childEnv?: readonly string[];
   /**
+   * Spawn a stdio child through `ChildTransport`, with exactly the environment built here —
+   * `childEnv`'s picks and the row's `env` — and none of the variables the SDK's transport adds
+   * under it. Ignored over http.
+   *
+   * Off by default, since a server that quietly relied on one of the SDK's additions would stop
+   * starting. A pool turns it on through its `createTransport` option — see `TransportFactory`.
+   */
+  exactEnv?: boolean;
+  /**
+   * How long a stopping `exactEnv` child gets after closing its stdin, and again after `SIGTERM`,
+   * before the next step, in ms. Defaults to `DEFAULT_CLOSE_GRACE_MS`, the SDK's own number.
+   */
+  closeGraceMs?: number;
+  /**
    * What an http transport makes its requests with. Defaults to `keepAliveFetch()`, shared by
    * every transport built without one.
    *
@@ -107,17 +122,28 @@ export type TransportFactory = (config: McpConnection, options: TransportOptions
  *   — `command` or `url` — must be set, or this throws. The type requires it, so a TypeScript
  *   consumer cannot reach these throws; they are for a JavaScript one, and for a row that came
  *   out of a database column that allows null.
- * @param options `childEnv`, which narrows what a stdio child inherits, and `fetch`, which an
- *   http transport makes its requests with. Each is ignored by the other arm.
+ * @param options `childEnv`, which narrows what a stdio child inherits, `exactEnv` and
+ *   `closeGraceMs`, which spawn it through `ChildTransport`, and `fetch`, which an http transport
+ *   makes its requests with. Each is ignored by the other arm.
  * @returns An unconnected transport. Over stdio the child is not spawned until `connect`.
  */
 export function createTransport(config: McpConnection, options: TransportOptions = {}) {
   if (config.transport === "stdio") {
     if (!config.command) throw new Error("a stdio server needs a command");
+    const env = childEnvironment(options.childEnv, config.env);
+    if (options.exactEnv) {
+      return new ChildTransport({
+        command: config.command,
+        args: config.args ?? [],
+        env,
+        ...(config.cwd ? { cwd: config.cwd } : {}),
+        ...(options.closeGraceMs != null ? { closeGraceMs: options.closeGraceMs } : {}),
+      });
+    }
     return new StdioClientTransport({
       command: config.command,
       args: config.args ?? [],
-      env: { ...inheritedEnv(options.childEnv), ...(config.env ?? {}) },
+      env,
       // Undefined rather than null when unset: the SDK reads an explicit null as a cwd.
       cwd: config.cwd ?? undefined,
       // Piped, not inherited: what a failing server wrote on the way out is usually the only
@@ -156,18 +182,6 @@ export function createTransport(config: McpConnection, options: TransportOptions
 export function sessionLost(transport: Transport | undefined, error: unknown): boolean {
   if (!(error instanceof StreamableHTTPError)) return false;
   return transport?.sessionId === undefined ? error.code === 400 : error.code === 404;
-}
-
-/** The variables to hand a child, before the server's own `env` is layered on. */
-function inheritedEnv(allowed?: readonly string[]): Record<string, string> {
-  const env = process.env;
-  if (!allowed) return { ...env } as Record<string, string>;
-  const picked: Record<string, string> = {};
-  for (const key of allowed) {
-    const value = env[key];
-    if (value !== undefined) picked[key] = value;
-  }
-  return picked;
 }
 
 /**

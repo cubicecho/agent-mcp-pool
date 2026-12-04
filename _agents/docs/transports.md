@@ -2,6 +2,11 @@
 
 What a stdio child inherits, how http servers are reached and kept alive, how to sign in to one with OAuth, and how to plug in a transport of your own.
 
+- [The child's environment](#the-childs-environment)
+- [Connections to http servers](#connections-to-http-servers)
+- [Servers that want a login](#servers-that-want-a-login)
+- [A transport of your own](#a-transport-of-your-own)
+
 ## The child's environment
 
 A stdio child inherits all of `process.env`, secrets included. `childEnv` is the list of variable names to pass on instead:
@@ -13,6 +18,37 @@ export const pool = new McpPool({ childEnv: [...MINIMAL_CHILD_ENV, "HTTPS_PROXY"
 ```
 
 The row's `env` is added on top. The SDK also adds its own short list of variables, such as `HOME`, `PATH`, `SHELL` and `USER`, so `childEnv: []` still passes those. A server that needed a variable you left out fails to start, and its stderr is the row's `error` in `state()`.
+
+### Exactly the environment you list
+
+`exactEnv: true` spawns the child through `ChildTransport` instead, which adds nothing: the child gets the `childEnv` variables and the row's `env`, and no others. Turn it on with a transport factory:
+
+```ts
+import { createTransport, McpPool } from "@cubicecho/agent-mcp-pool";
+
+export const pool = new McpPool({
+  childEnv: ["PATH", "HOME", "LANG", "TERM", "USER"],
+  createTransport: (config, options) =>
+    createTransport(config, { ...options, exactEnv: true, closeGraceMs: 5_000 }),
+});
+```
+
+Stopping the child closes its stdin, then sends `SIGTERM`, then `SIGKILL`, waiting `closeGraceMs` (2 seconds by default) after each step. It spawns with Node's own `spawn` and no shell, so on Windows a `.cmd` command needs its extension.
+
+To build one yourself, for a child that runs as another user and is signalled through a helper, pass the whole environment and a `signal` hook. `childEnvironment(allowed, own, base?)` builds the environment the way `createTransport` does:
+
+```ts
+import { ChildTransport, childEnvironment, MINIMAL_CHILD_ENV } from "@cubicecho/agent-mcp-pool";
+
+declare function signalAs(pid: number | undefined, signal: string): Promise<void>;
+
+export const transport = new ChildTransport({
+  command: "uvx",
+  args: ["mcp-server-fetch"],
+  env: childEnvironment(MINIMAL_CHILD_ENV, { FETCH_TIMEOUT: "30" }),
+  signal: (child, signal) => signalAs(child.pid, signal),
+});
+```
 
 ## Connections to http servers
 

@@ -32,11 +32,11 @@ Single package, no workspaces.
 
 | Path | Holds |
 | --- | --- |
-| `src/pool.ts` | the pool: entries, the queue, the index, calls |
+| `src/pool.ts`, `src/deadline.ts` | the pool: entries, the queue, the index, calls, and a call's pausable clock |
 | `src/options.ts`, `src/types.ts` | what the pool is told, and what it reports |
 | `src/hooks.ts`, `src/servers.ts` | the browser entries: hook rules and row rules |
 | `src/hook-runner.ts` | running hooks |
-| `src/transport.ts`, `src/dial.ts`, `src/listing.ts`, `src/probe.ts` | reaching a server |
+| `src/transport.ts`, `src/child-transport.ts`, `src/dial.ts`, `src/listing.ts`, `src/probe.ts` | reaching a server |
 | `src/naming.ts`, `src/namespace.ts`, `src/search.ts` | tool names and ranking |
 | `src/arguments.ts`, `src/results.ts`, `src/result-cache.ts` | what goes into a call and what comes out |
 | `src/index.ts`, `src/testing/` | the root entry and the test entry |
