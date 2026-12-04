@@ -19,7 +19,18 @@ What `call()` returns: the text a result is flattened to, how to cap it, and how
 - A result with nothing at all becomes `(no output)`.
 - A result with `isError` is thrown as an `McpPoolError` with code `tool-error` and the text as its message.
 
-`resultText(result)` is the same flattening, for a `tools/call` result you fetched through a [raw client](raw-clients.md).
+`resultText(result)` is the same flattening, for a `tools/call` result you fetched through a [raw client](raw-clients.md) or with `raw: true`. It returns `""` for a result with nothing in it, or `fallback` where you pass one. `isToolError(result)` says whether the result is the tool reporting a failure:
+
+```ts
+import { type CallToolResult, isToolError, resultText } from "@cubicecho/agent-mcp-pool";
+
+export function answer(result: CallToolResult): string {
+  if (isToolError(result)) {
+    throw new Error(resultText(result, { fallback: "The tool failed and said nothing more." }));
+  }
+  return resultText(result);
+}
+```
 
 ## Cap the size
 
