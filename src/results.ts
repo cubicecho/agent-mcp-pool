@@ -19,6 +19,31 @@ interface ContentBlock {
   resource?: { text?: string; uri?: string; blob?: string; mimeType?: string };
 }
 
+/** What `resultText` takes beside the result. */
+export interface ResultTextOptions {
+  /**
+   * What a result that flattens to nothing reads as, instead of the empty string.
+   *
+   * For a caller that needs a line to show: a failure that says nothing is still a failure, and
+   * an error message reading `""` tells a person less than one that says so.
+   */
+  fallback?: string;
+}
+
+/**
+ * Whether a tool call that answered is in fact the tool reporting a failure.
+ *
+ * MCP reports a tool's own failure as a result with `isError`, not as a protocol error, so a
+ * caller holding a raw result has to ask. Only `true` counts: a server that sends anything else
+ * did not say the call failed.
+ *
+ * @param result A `tools/call` result.
+ * @returns True when the result sets `isError: true`.
+ */
+export function isToolError(result: { isError?: unknown; [key: string]: unknown }): boolean {
+  return result.isError === true;
+}
+
 /**
  * What a tool call is worth as a tool message.
  *
@@ -36,13 +61,18 @@ interface ContentBlock {
  *   naming its type, mime type and size, `[image image/png, 42 KB omitted]`. A server that
  *   answered with structured output and no content at all — what a server with an `outputSchema`
  *   tends to do — gets that structure as JSON rather than nothing. Where the text blocks are only
- *   that structure pretty-printed, the compact JSON is returned instead, when it is shorter.
+ *   that structure pretty-printed, the compact JSON is returned instead, when it is shorter. A
+ *   result with neither is `options.fallback`, or the empty string.
+ * @param options `fallback`, what a result that flattens to nothing reads as.
  */
-export function resultText(result: {
-  content?: unknown;
-  structuredContent?: unknown;
-  [key: string]: unknown;
-}): string {
+export function resultText(
+  result: {
+    content?: unknown;
+    structuredContent?: unknown;
+    [key: string]: unknown;
+  },
+  { fallback = "" }: ResultTextOptions = {},
+): string {
   const content = Array.isArray(result.content) ? result.content : [];
   const text = content.map(blockText).join("\n").trim();
   const { structuredContent } = result;
@@ -52,7 +82,7 @@ export function resultText(result: {
       : (JSON.stringify(structuredContent) ?? "");
   // Structured output is an answer the server did send, and `call()` turns an empty string into
   // "(no output)" — which is the same loss as a dropped block, one layer up.
-  if (text === "") return structured;
+  if (text === "") return structured || fallback;
   // The spec asks a server with structured output to mirror it in a text block, and most do it
   // with `JSON.stringify(value, null, 2)`: the same answer, in indentation a small window pays for.
   if (structured !== "" && structured.length < text.length && mirrors(text, structured)) {

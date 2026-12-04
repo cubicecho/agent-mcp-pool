@@ -1,6 +1,6 @@
 import type { ResourceLink as SdkResourceLink } from "@modelcontextprotocol/sdk/types.js";
 import { expect, test } from "vitest";
-import { resultLinks, resultText, truncateText } from "../src/results.ts";
+import { isToolError, resultLinks, resultText, truncateText } from "../src/results.ts";
 import type { ResourceLink } from "../src/types.ts";
 
 /**
@@ -235,4 +235,27 @@ test("a result with no content is empty rather than a crash", () => {
 test("surrounding whitespace is trimmed, so an empty result reads as empty", () => {
   expect(resultText({ content: [{ type: "text", text: "  padded  " }] })).toBe("padded");
   expect(resultText({ content: [{ type: "text", text: "   " }] })).toBe("");
+});
+
+test("a result that flattens to nothing reads as the fallback, where one is given", () => {
+  const fallback = "The tool reported an error and said nothing more.";
+  expect(resultText({ content: [] }, { fallback })).toBe(fallback);
+  expect(resultText({ content: [{ type: "text", text: "  " }] }, { fallback })).toBe(fallback);
+  expect(resultText({}, { fallback })).toBe(fallback);
+  // Without one, nothing is still the empty string.
+  expect(resultText({ content: [] })).toBe("");
+});
+
+test("the fallback never stands in for what the server did say", () => {
+  const fallback = "nothing";
+  expect(resultText({ content: [{ type: "text", text: "ok" }] }, { fallback })).toBe("ok");
+  expect(resultText({ content: [], structuredContent: { a: 1 } }, { fallback })).toBe('{"a":1}');
+  expect(resultText({ content: [{ type: "image" }] }, { fallback })).toBe("[image content]");
+});
+
+test("isToolError is true only for isError: true", () => {
+  expect(isToolError({ content: [], isError: true })).toBe(true);
+  expect(isToolError({ content: [], isError: false })).toBe(false);
+  expect(isToolError({ content: [] })).toBe(false);
+  expect(isToolError({ content: [], isError: "yes" })).toBe(false);
 });

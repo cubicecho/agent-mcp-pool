@@ -78,7 +78,9 @@ export { McpPool } from "./pool.ts";
 export { type ProbeOptions, probe } from "./probe.ts";
 export type { ResultCacheOptions } from "./result-cache.ts";
 export {
+  isToolError,
   promptText,
+  type ResultTextOptions,
   resourceContentsText,
   resultLinks,
   resultText,
