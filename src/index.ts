@@ -18,13 +18,14 @@ export type {
   Notification,
   Prompt,
   PromptReference,
+  ProtocolEra,
   Resource,
-  ResourceTemplate,
   ResourceTemplateReference,
+  ResourceTemplateType as ResourceTemplate,
   ServerCapabilities,
   Tool,
   ToolAnnotations,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/client";
 export { type CoercedArguments, coerceArguments } from "./arguments.ts";
 export {
   type ChildSpec,
@@ -133,6 +134,7 @@ export type {
   McpStatus,
   PoolCloseReason,
   PoolEvent,
+  ProtocolNegotiation,
   ResourceLink,
   ResourceText,
   ServerLogEntry,

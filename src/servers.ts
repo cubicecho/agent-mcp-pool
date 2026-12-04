@@ -1,4 +1,4 @@
-import type { LoggingLevel, ServerCapabilities } from "@modelcontextprotocol/sdk/types.js";
+import type { LoggingLevel, ServerCapabilities } from "@modelcontextprotocol/client";
 import { validateHooks } from "./hooks.ts";
 import { NAME_CHARS } from "./namespace.ts";
 import { isPlainObject, parseJson, wholeNumber } from "./shape.ts";

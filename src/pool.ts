@@ -1,20 +1,23 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   type CallToolResult,
+  Client,
   type ElicitRequestParams,
-  ElicitRequestSchema,
   type ElicitResult,
-  ErrorCode,
+  type FetchLike,
   type LoggingLevel,
-  McpError,
   type Notification,
   type PromptReference,
+  type ProtocolEra,
+  ProtocolError,
+  ProtocolErrorCode,
   type RequestId,
   type ResourceTemplateReference,
+  SdkError,
+  SdkErrorCode,
   type ServerCapabilities,
+  type Tool,
   type ToolAnnotations,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/client";
 import { coerceArguments } from "./arguments.ts";
 import { copyConfig, inScope, reportedConfig, scope } from "./config.ts";
 import { LONGEST_TIMER_MS, type PausableDeadline, pausableDeadline } from "./deadline.ts";
@@ -79,6 +82,7 @@ import type {
   McpStatus,
   PoolCloseReason,
   PoolEvent,
+  ProtocolNegotiation,
   ResourceText,
   ServerLogEntry,
   ServerPrompts,
@@ -115,31 +119,31 @@ const DEFAULT_PING_TIMEOUT_MS = 5000;
  * Whether a request's failure still means the server answered.
  *
  * An error response is the server talking, so it is alive; a ping it does not implement is the
- * same. Only the SDK's own timeout, a closed connection, or a transport that threw is silence.
+ * same, and so is a result the SDK refused as malformed. The SDK's own timeout, a closed
+ * connection, a request it would not send, or a transport that threw is silence.
  */
 function answered(error: unknown) {
-  return (
-    error instanceof McpError &&
-    error.code !== ErrorCode.RequestTimeout &&
-    error.code !== ErrorCode.ConnectionClosed
-  );
+  if (error instanceof ProtocolError) return true;
+  return error instanceof SdkError && error.code === SdkErrorCode.InvalidResult;
+}
+
+/** Whether a request failed on the SDK's own clock, or on a caller's signal it reports the same way. */
+function timedOutInSdk(error: unknown) {
+  return error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout;
 }
 
 /**
  * Whether a request failed because its caller's `signal` aborted, rather than for anything the
  * server or the SDK's own timer did.
  *
- * The SDK rejects an aborted request with `McpError(RequestTimeout, String(reason))` for any
- * reason that is not already an `McpError` — the code its timer rejects with — and with the reason
+ * The SDK rejects an aborted request with `SdkError(RequestTimeout, String(reason))` for any
+ * reason that is not already an `SdkError` — the code its timer rejects with — and with the reason
  * itself where the signal aborted before the request went out. Read off the code alone, a run a
  * person stopped reported its tool as timed out, after a number that never ran out.
  */
 function abortedBy(signal: AbortSignal | undefined, error: unknown): signal is AbortSignal {
   if (!signal?.aborted) return false;
-  return (
-    error === signal.reason ||
-    (error instanceof McpError && error.code === ErrorCode.RequestTimeout)
-  );
+  return error === signal.reason || timedOutInSdk(error);
 }
 
 /** Why `renew` is replacing a connection, which decides what it logs and reports. */
@@ -196,10 +200,14 @@ interface Entry {
 interface Handshake {
   instructions?: string;
   capabilities?: ServerCapabilities;
+  era?: ProtocolEra;
 }
 
 /** What a server sends when the set of tools it offers has changed. */
 const TOOLS_LIST_CHANGED = "notifications/tools/list_changed";
+
+/** How long to wait before opening a dropped `subscriptions/listen` stream again. */
+const LISTEN_RETRY_MS = 1000;
 
 /** What a server logs with: the logging utility's one notification. */
 const LOG_MESSAGE = "notifications/message";
@@ -377,6 +385,8 @@ export class McpPool {
   /** Whether connections declare elicitation: a pool-wide handler, or a host answering per call. */
   private readonly elicitation: boolean;
   private readonly elicitationModes: ("form" | "url")[];
+  /** How each client picks its protocol revision. */
+  private readonly protocol: ProtocolNegotiation;
   private readonly createTransport: TransportFactory;
   private readonly toolsCache?: McpPoolOptions["toolsCache"];
   /** Recent answers of tools that are safe to repeat, where the consumer asked for one. */
@@ -407,6 +417,7 @@ export class McpPool {
     elicitTimeoutMs,
     elicitation = false,
     elicitationModes = ["form"],
+    protocol = "auto",
     lazy = false,
     idleTimeoutMs,
     refreshMs = DEFAULT_REFRESH_MS,
@@ -437,6 +448,7 @@ export class McpPool {
     this.elicitTimeoutMs = elicitTimeoutMs;
     this.elicitation = elicitation || onElicit !== undefined;
     this.elicitationModes = elicitationModes;
+    this.protocol = protocol;
     this.lazy = lazy;
     this.idleTimeoutMs = idleTimeoutMs;
     this.refreshMs = refreshMs;
@@ -853,17 +865,30 @@ export class McpPool {
    * Capabilities are fixed at the handshake, so this is the one place they can be declared; an
    * elicitation handler set after the connect would be refused by the SDK as undeclared.
    *
+   * The client negotiates its era at the connect: a server that answers `server/discover` is
+   * spoken to on the 2026-07-28 revision, anything else through the 2025 `initialize` handshake.
+   * The elicitation handler serves both. On a 2025 connection the server sends it as a request;
+   * on a 2026 one the server answers the call itself with an input request, and the SDK hands
+   * that to the same handler and sends the call again with the answer, so `call()` still
+   * resolves to the final result.
+   *
    * @param serverId The server this client will dial, for the elicitation handler to report.
    */
   private newClient(serverId: string): Client {
     const modes = Object.fromEntries(this.elicitationModes.map((mode) => [mode, {}]));
     const client = new Client(
       { name: this.clientName, version: this.clientVersion },
-      this.elicitation ? { capabilities: { elicitation: modes } } : {},
+      {
+        versionNegotiation: { mode: this.protocol },
+        ...(this.elicitation ? { capabilities: { elicitation: modes } } : {}),
+      },
     );
     if (this.elicitation) {
-      client.setRequestHandler(ElicitRequestSchema, (request, extra) =>
-        this.elicit(serverId, client, request.params, extra),
+      client.setRequestHandler("elicitation/create", (request, ctx) =>
+        this.elicit(serverId, client, request.params, {
+          signal: ctx.mcpReq.signal,
+          requestId: ctx.mcpReq.id,
+        }),
       );
     }
     return client;
@@ -873,22 +898,17 @@ export class McpPool {
    * Puts one elicitation in front of whoever can answer it: the call that caused it where that
    * call can be named, then the pool-wide handler, then `decline`.
    *
-   * The best route is not taken. Under the 2026-07-28 revision's multi round-trip requests a
-   * server answers the `tools/call` itself with its input request, and the pool would answer it
-   * from the call's handler and resend the call with `inputResponses` and the server's
-   * `requestState`, so `call()` still resolves to the final result. SDK 1.30 speaks 2025-11-25 at
-   * newest. Next best is a related request id, and SDK 1.30 has none to give: a server sends the
-   * request with one, but the client transports hand `onmessage` the message alone, so the
-   * handler's `extra` carries only the elicitation's own id. What is left is elimination, as for
-   * a log message — see `relayLog`.
+   * Neither era names the call. On a 2025 connection the server sends the request with a related
+   * id, but the client transports hand `onmessage` the message alone, so the handler's context
+   * carries only the elicitation's own id. On a 2026-07-28 connection the server answers the call
+   * with an input request, and the SDK fulfils it through this same handler with a context made
+   * up for it: its id is the server's key for the input, and its signal follows the call's, but
+   * nothing says which call. What is left is elimination, as for a log message — see `relayLog`.
    *
    * The elicitation's own id is still worth reading: a request the server sends again under the
-   * same id, as a resumed stream replays it, is the same question, and asking the person twice
-   * would make them answer twice. So a call already answering that id is found first, whatever
-   * else is now in flight.
-   *
-   * TODO: route by the call's own input request once the SDK supports 2026-07-28 (MRTR), ahead
-   * of everything here.
+   * same id, as a resumed stream replays it or a 2026 server asks again under the same key, is
+   * the same question, and asking the person twice would make them answer twice. So a call
+   * already answering that id is found first, whatever else is now in flight.
    *
    * @param serverId The server asking, for the handler to report.
    * @param client The connection it asked on.
@@ -976,8 +996,14 @@ export class McpPool {
     timeoutMs?: number,
   ): Promise<ElicitResult> {
     const expiry = timeoutMs == null ? undefined : AbortSignal.timeout(timeoutMs);
+    // Answered `cancel` as soon as the answer is no longer wanted, whether or not the handler
+    // listens for that. On a 2026-07-28 connection the SDK waits on this answer before it can
+    // notice the call was stopped, so a handler that never settles would hold the call for ever.
     const late = new Promise<ElicitResult>((resolve) => {
-      expiry?.addEventListener("abort", () => resolve(CANCEL), { once: true });
+      const cancel = () => resolve(CANCEL);
+      if (signal.aborted) cancel();
+      signal.addEventListener("abort", cancel, { once: true });
+      expiry?.addEventListener("abort", cancel, { once: true });
     });
     try {
       const extra = { signal: expiry ? AbortSignal.any([signal, expiry]) : signal };
@@ -1062,10 +1088,12 @@ export class McpPool {
       entry.handshake = {
         instructions: client.getInstructions(),
         capabilities: client.getServerCapabilities(),
+        era: client.getProtocolEra(),
       };
       this.adopt(entry, tools);
       this.remember(entry, tools);
       this.setLevel(entry, client);
+      this.listenForChanges(entry, client);
       // Installed only once the server is up: a child that dies mid-handshake is reported by
       // `connect` rejecting, and `onClose` firing then would race the success path below.
       client.onclose = () => this.onClose(entry);
@@ -1655,8 +1683,10 @@ export class McpPool {
   private setLevel(entry: Entry, client: Client) {
     const level = this.levelOf(entry.config);
     // The SDK refuses the request itself to a server that did not declare `logging`, so this is
-    // the same answer without a rejection to swallow.
+    // the same answer without a rejection to swallow. The 2026-07-28 revision has no
+    // `logging/setLevel` at all: such a server logs to stderr or telemetry instead.
     if (!level || !client.getServerCapabilities()?.logging) return;
+    if (client.getProtocolEra() === "modern") return;
     const timeoutMs = entry.config.callTimeoutMs ?? this.callTimeoutMs;
     client
       .setLoggingLevel(level, timeoutMs != null ? { timeout: timeoutMs } : undefined)
@@ -1667,6 +1697,50 @@ export class McpPool {
           `[mcp] ${slugOf(entry.config)}: logging/setLevel ${level}: ${errorMessage(error)}`,
         );
       });
+  }
+
+  /**
+   * Opens the stream a 2026-07-28 server sends its list changes on, for whatever lists it says
+   * change.
+   *
+   * A 2025 server pushes `notifications/tools/list_changed` unasked; a 2026-07-28 one sends it
+   * only on a `subscriptions/listen` stream the client opened. The SDK hands what arrives there to
+   * the same notification handler, so `relist` and `onNotification` see both eras alike. Not
+   * awaited by the connect, like `setLevel`: a server slow to acknowledge is no less ready.
+   *
+   * A stream the server drops is opened again while this is still the server's connection; one
+   * the server ended on purpose, or that ended with the connection, is left closed.
+   *
+   * @param entry The server, for its name and to tell whether the connection is still current.
+   * @param client The connection to listen on.
+   */
+  private listenForChanges(entry: Entry, client: Client) {
+    if (client.getProtocolEra() !== "modern") return;
+    const capabilities = client.getServerCapabilities();
+    const filter = {
+      toolsListChanged: capabilities?.tools?.listChanged === true,
+      promptsListChanged: capabilities?.prompts?.listChanged === true,
+      resourcesListChanged: capabilities?.resources?.listChanged === true,
+    };
+    if (!filter.toolsListChanged && !filter.promptsListChanged && !filter.resourcesListChanged) {
+      return;
+    }
+    client.listen(filter).then(
+      (subscription) => {
+        void subscription.closed.then((how) => {
+          if (how !== "remote" || entry.client !== client) return;
+          setTimeout(() => {
+            if (entry.client === client) this.listenForChanges(entry, client);
+          }, LISTEN_RETRY_MS).unref();
+        });
+      },
+      (error: unknown) => {
+        if (entry.client !== client) return;
+        this.log.error?.(
+          `[mcp] ${slugOf(entry.config)}: subscriptions/listen: ${errorMessage(error)}`,
+        );
+      },
+    );
   }
 
   /**
@@ -2099,7 +2173,12 @@ export class McpPool {
             return Promise.all([
               listAllResources(client, options),
               listAllResourceTemplates(client, options).catch((error: unknown) => {
-                if (error instanceof McpError && error.code === ErrorCode.MethodNotFound) return [];
+                if (
+                  error instanceof ProtocolError &&
+                  error.code === ProtocolErrorCode.MethodNotFound
+                ) {
+                  return [];
+                }
                 throw error;
               }),
             ]);
@@ -2330,14 +2409,14 @@ export class McpPool {
     try {
       return await this.track(client, run(client));
     } catch (error) {
-      if (!sessionLost(client.transport, error)) throw error;
+      if (!sessionLost(client.transport, error, client.getProtocolEra())) throw error;
       return again();
     }
   }
 
   /**
    * The one request the pool has in flight on `client`, or `undefined` for none or several: the
-   * whole of what a server→client message can be attributed by on SDK 1.30.
+   * whole of what a server→client message can be attributed by, on either era.
    */
   private soleRequest(client: Client): Promise<unknown> | undefined {
     const running = this.inFlight.get(client);
@@ -2403,7 +2482,11 @@ export class McpPool {
     const outstanding = this.pings.get(client);
     if (outstanding) return outstanding;
     const started = performance.now();
-    const ping = client.ping({ timeout: this.pingTimeoutMs }).then(
+    // The 2026-07-28 revision has no `ping`; `server/discover` is the cheapest request it keeps.
+    const options = { timeout: this.pingTimeoutMs };
+    const probe =
+      client.getProtocolEra() === "modern" ? client.discover(options) : client.ping(options);
+    const ping = probe.then(
       () => true,
       (error: unknown) => {
         if (answered(error)) return true;
@@ -2726,7 +2809,12 @@ export class McpPool {
         throw refusal("unknown-tool", found.serverId);
       },
       (client) => {
-        if (pauseTimeoutOnElicit) deadline ??= startDeadline();
+        // On a 2026-07-28 connection a question is asked between two requests rather than during
+        // one, so the SDK's per-request timer is not running while a person reads it, and only a
+        // clock of the pool's own bounds the call. It pauses only where the call asked for that.
+        if (pauseTimeoutOnElicit || client.getProtocolEra() === "modern") {
+          deadline ??= startDeadline();
+        }
         const signals = [signal, deadline?.signal].filter((one) => one !== undefined);
         const requestSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
         // The pausable clock is the call's limit, so the SDK's own, which cannot stop for a
@@ -2734,18 +2822,26 @@ export class McpPool {
         const requestTimeout = deadline ? LONGEST_TIMER_MS : timeoutMs;
         const request = client.callTool(
           { name: found.tool.name, arguments: args },
-          undefined,
-          // Built only when there is something to say: a `timeout: undefined` handed to the SDK is
+          // Each field only when there is something to say: a `timeout: undefined` handed to the SDK is
           // not the same as none, depending on how it reads the field. Deliberately without
           // `resetTimeoutOnProgress`: a long call that reports progress is still cut off at this
           // number. The alternative is a bound a server can hold open indefinitely by talking, which
           // is not a bound. A consumer that wants the other reading has `client()`.
-          requestSignal || requestTimeout != null
-            ? {
-                ...(requestSignal ? { signal: requestSignal } : {}),
-                ...(requestTimeout != null ? { timeout: requestTimeout } : {}),
-              }
-            : undefined,
+          //
+          // The definition goes with it: the pool lists page by page rather than through the
+          // SDK's cached walk, so the client validates `structuredContent` against, and mirrors
+          // request headers from, the schemas the pool indexed.
+          {
+            toolDefinition: {
+              name: found.tool.name,
+              inputSchema: found.tool.parameters as Tool["inputSchema"],
+              ...(found.tool.outputSchema
+                ? { outputSchema: found.tool.outputSchema as Tool["outputSchema"] }
+                : {}),
+            },
+            ...(requestSignal ? { signal: requestSignal } : {}),
+            ...(requestTimeout != null ? { timeout: requestTimeout } : {}),
+          },
         );
         // Keyed by the very promise `track` holds as in flight, so `relayLog` can go from "the one
         // request running here" to the call that made it.
@@ -2757,7 +2853,11 @@ export class McpPool {
           const end = () => settled.abort();
           request.then(end, end);
           this.elicitSinks.set(request, {
-            ...defined({ onElicit, deadline, timeoutMs: elicitTimeoutMs }),
+            ...defined({
+              onElicit,
+              deadline: pauseTimeoutOnElicit ? deadline : undefined,
+              timeoutMs: elicitTimeoutMs,
+            }),
             settled: settled.signal,
             asked: new Map(),
           });
@@ -2779,9 +2879,7 @@ export class McpPool {
         // The SDK's own timeout, or the pausable clock standing in for it, coded: a caller
         // deciding whether to retry should not have to recognise "MCP error -32001" to find out
         // the tool was merely slow.
-        const timedOut =
-          (deadline && abortedBy(deadline.signal, error)) ||
-          (error instanceof McpError && error.code === ErrorCode.RequestTimeout);
+        const timedOut = (deadline && abortedBy(deadline.signal, error)) || timedOutInSdk(error);
         if (timedOut) {
           throw new McpPoolError(
             "timeout",
@@ -2920,6 +3018,7 @@ export class McpPool {
         childEnv: this.childEnv,
         fetch: this.fetch,
         createTransport: this.createTransport,
+        protocol: this.protocol,
         // The row outranks both pool-wide numbers, `probeTimeoutMs` included: a server whose own
         // row says it needs two minutes to start needs them behind the button too, and a probe
         // that gives it five seconds reports a failure for a server that works.
@@ -2967,6 +3066,7 @@ export class McpPool {
       // turned indexing off is the one proxying the protocol.
       instructions: entry.handshake?.instructions,
       capabilities: entry.handshake?.capabilities,
+      era: entry.handshake?.era,
     }));
   }
 

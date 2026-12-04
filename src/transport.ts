@@ -1,9 +1,6 @@
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import {
-  StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { FetchLike, ProtocolEra, Transport } from "@modelcontextprotocol/client";
+import { SdkHttpError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Agent } from "undici";
 import { ChildTransport, childEnvironment } from "./child-transport.ts";
 import type { McpConnection } from "./types.ts";
@@ -112,6 +109,17 @@ export interface TransportOptions {
 export type TransportFactory = (config: McpConnection, options: TransportOptions) => Transport;
 
 /**
+ * The SDK's stdio transport, as a subclass so the client's era probe runs in this child.
+ *
+ * Given the base class exactly, an `auto` client probes on a sibling process it spawns from the
+ * same parameters and throws away, so a server that exits on an unknown request before
+ * `initialize` costs nothing. That is a second child per connect for every server, though, with
+ * its own pid, stderr and side effects, and the pool promises one. So the probe runs in place, and
+ * a server that cannot take it is connected with `protocol: "legacy"`.
+ */
+class PoolStdioTransport extends StdioClientTransport {}
+
+/**
  * The transport a config asks for, stdio or streamable HTTP, ready to connect.
  *
  * Exported because the pool is not the only thing that dials: `probe` uses it on a config that is
@@ -140,7 +148,7 @@ export function createTransport(config: McpConnection, options: TransportOptions
         ...(options.closeGraceMs != null ? { closeGraceMs: options.closeGraceMs } : {}),
       });
     }
-    return new StdioClientTransport({
+    return new PoolStdioTransport({
       command: config.command,
       args: config.args ?? [],
       env,
@@ -176,12 +184,22 @@ export function createTransport(config: McpConnection, options: TransportOptions
  *
  * @param transport The transport the request went out on. Read structurally, as a
  *   `TransportFactory`'s is whatever it built.
+ * Only a 2025 connection has a session to lose. A 2026-07-28 one carries everything on each
+ * request, so a `400` or `404` there is about the request, and a new connection would get the
+ * same answer.
+ *
  * @param error What the request rejected with.
- * @returns True where a new connection is the remedy. Always false over stdio.
+ * @param era The connection's negotiated era. Absent is read as `legacy`, the only era there was
+ *   before eras were negotiated.
+ * @returns True where a new connection is the remedy. Always false over stdio, and on `modern`.
  */
-export function sessionLost(transport: Transport | undefined, error: unknown): boolean {
-  if (!(error instanceof StreamableHTTPError)) return false;
-  return transport?.sessionId === undefined ? error.code === 400 : error.code === 404;
+export function sessionLost(
+  transport: Transport | undefined,
+  error: unknown,
+  era?: ProtocolEra,
+): boolean {
+  if (era === "modern" || !(error instanceof SdkHttpError)) return false;
+  return transport?.sessionId === undefined ? error.status === 400 : error.status === 404;
 }
 
 /**

@@ -1,5 +1,4 @@
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import type { Client, RequestOptions } from "@modelcontextprotocol/client";
 import { requestBudget } from "./budget.ts";
 
 /**
@@ -52,7 +51,7 @@ const MAX_PAGES = 1000;
 export function listAllTools(client: Client, options?: RequestOptions): Promise<ListedTool[]> {
   return drain(
     "tools/list",
-    (params, request) => client.listTools(params, request),
+    (params, request) => client.request({ method: "tools/list", params }, request),
     "tools",
     options,
   );
@@ -74,7 +73,7 @@ export function listAllTools(client: Client, options?: RequestOptions): Promise<
 export function listAllPrompts(client: Client, options?: RequestOptions): Promise<ListedPrompt[]> {
   return drain(
     "prompts/list",
-    (params, request) => client.listPrompts(params, request),
+    (params, request) => client.request({ method: "prompts/list", params }, request),
     "prompts",
     options,
   );
@@ -95,7 +94,7 @@ export function listAllResources(
 ): Promise<ListedResource[]> {
   return drain(
     "resources/list",
-    (params, request) => client.listResources(params, request),
+    (params, request) => client.request({ method: "resources/list", params }, request),
     "resources",
     options,
   );
@@ -118,7 +117,7 @@ export function listAllResourceTemplates(
 ): Promise<ListedResourceTemplate[]> {
   return drain(
     "resources/templates/list",
-    (params, request) => client.listResourceTemplates(params, request),
+    (params, request) => client.request({ method: "resources/templates/list", params }, request),
     "resourceTemplates",
     options,
   );
@@ -129,7 +128,9 @@ export function listAllResourceTemplates(
  * cannot be added without them.
  *
  * @param method The request's name, for the errors.
- * @param list One page.
+ * @param list One page. A plain request, the first page included: handed no cursor, the SDK's
+ *   own `listTools()` and its siblings walk every page themselves, up to their own page cap, and
+ *   stop quietly on a repeated cursor, where this walk keeps its own budget and refusals.
  * @param key Where the page keeps its items.
  */
 async function drain<K extends string, T>(

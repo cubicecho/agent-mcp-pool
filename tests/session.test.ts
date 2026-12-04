@@ -1,10 +1,13 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import {
+  type Client,
+  SdkErrorCode,
+  SdkHttpError,
+  type Transport,
+} from "@modelcontextprotocol/client";
+import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { McpServer } from "@modelcontextprotocol/server";
 import { afterEach, expect, test } from "vitest";
 import { McpPool } from "../src/pool.ts";
 import { sessionLost } from "../src/transport.ts";
@@ -31,7 +34,9 @@ const remote = async (options: { stateful: boolean }) => {
   let initializes = 0;
   const serve = async (transport: StreamableHTTPServerTransport) => {
     const server = new McpServer({ name: "remote", version: "1.0.0" });
-    server.tool("noop", "Does nothing.", {}, () => ({ content: [{ type: "text", text: "done" }] }));
+    server.registerTool("noop", { description: "Does nothing." }, () => ({
+      content: [{ type: "text", text: "done" }],
+    }));
     await server.connect(transport);
     return server;
   };
@@ -68,7 +73,7 @@ const remote = async (options: { stateful: boolean }) => {
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => `session-${initializes}`,
       enableJsonResponse: true,
-      onsessioninitialized: (created) => {
+      onsessioninitialized: (created: string) => {
         sessions.set(created, transport);
       },
     });
@@ -180,19 +185,29 @@ test("use() refuses what client() refuses", async () => {
   await expect(pool.use("nobody", toolNames)).rejects.toMatchObject({ code: "unknown-server" });
 });
 
+/** What the transport rejects with for an HTTP status it has no more specific code for. */
+const httpError = (status: number, message: string) =>
+  new SdkHttpError(SdkErrorCode.ClientHttpNotImplemented, message, { status });
+
 /** The two refusals, and the one that looks like the second but is about the request. */
 test("sessionLost reads 404 with a session held and 400 with none, and nothing else", () => {
   const held = { sessionId: "abc" } as Transport;
   const none = {} as Transport;
 
-  expect(sessionLost(held, new StreamableHTTPError(404, "Unknown MCP session"))).toBe(true);
-  expect(sessionLost(none, new StreamableHTTPError(400, "Missing Mcp-Session-Id header"))).toBe(
-    true,
-  );
+  expect(sessionLost(held, httpError(404, "Unknown MCP session"))).toBe(true);
+  expect(sessionLost(none, httpError(400, "Missing Mcp-Session-Id header"))).toBe(true);
 
-  expect(sessionLost(held, new StreamableHTTPError(400, "Bad Request"))).toBe(false);
-  expect(sessionLost(none, new StreamableHTTPError(404, "Not Found"))).toBe(false);
-  expect(sessionLost(held, new StreamableHTTPError(500, "Internal Server Error"))).toBe(false);
+  expect(sessionLost(held, httpError(400, "Bad Request"))).toBe(false);
+  expect(sessionLost(none, httpError(404, "Not Found"))).toBe(false);
+  expect(sessionLost(held, httpError(500, "Internal Server Error"))).toBe(false);
   expect(sessionLost(held, new Error("HTTP 404"))).toBe(false);
-  expect(sessionLost(undefined, new StreamableHTTPError(404, "Not Found"))).toBe(false);
+  expect(sessionLost(undefined, httpError(404, "Not Found"))).toBe(false);
+});
+
+test("sessionLost is never true on a 2026-07-28 connection, which has no session", () => {
+  const held = { sessionId: "abc" } as Transport;
+  const none = {} as Transport;
+  expect(sessionLost(held, httpError(404, "Unknown MCP session"), "modern")).toBe(false);
+  expect(sessionLost(none, httpError(400, "Missing Mcp-Session-Id header"), "modern")).toBe(false);
+  expect(sessionLost(held, httpError(404, "Unknown MCP session"), "legacy")).toBe(true);
 });

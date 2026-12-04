@@ -1,4 +1,4 @@
-import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import type { RequestOptions } from "@modelcontextprotocol/client";
 
 /**
  * A countdown shared by a sequence of requests, so a timeout bounds the sequence rather than each

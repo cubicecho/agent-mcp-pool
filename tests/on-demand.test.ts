@@ -1,4 +1,4 @@
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@modelcontextprotocol/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { connectionFingerprint } from "../src/fingerprint.ts";
 import type { McpPool } from "../src/pool.ts";
@@ -188,7 +188,7 @@ test("a server that crashed keeps no last-known list", async () => {
   });
   await pool.sync([memoryRow("echo")]);
 
-  await live[0]?.close();
+  await live[0]?.live?.close();
 
   await vi.waitFor(() => expect(pool?.state()[0]?.status).toBe("error"));
   expect(pool.state()).toMatchObject([{ tools: [] }]);
