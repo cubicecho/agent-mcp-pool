@@ -61,6 +61,7 @@ import {
 } from "./results.ts";
 import { rankTools } from "./search.ts";
 import { LOG_LEVELS, sameConnection } from "./servers.ts";
+import { checkedSession, SESSION_EXTENSION_ID, sessionParams } from "./session-extension.ts";
 import { canonicalJson, defined, estimateTokens } from "./shape.ts";
 import {
   createTransport,
@@ -880,7 +881,11 @@ export class McpPool {
       { name: this.clientName, version: this.clientVersion },
       {
         versionNegotiation: { mode: this.protocol },
-        ...(this.elicitation ? { capabilities: { elicitation: modes } } : {}),
+        capabilities: {
+          ...(this.elicitation ? { elicitation: modes } : {}),
+          // "I may name a session": a server that declares the extension back is sent one per call.
+          extensions: { [SESSION_EXTENSION_ID]: {} },
+        },
       },
     );
     if (this.elicitation) {
@@ -2680,6 +2685,7 @@ export class McpPool {
       pauseTimeoutOnElicit = false,
       elicitTimeoutMs = this.elicitTimeoutMs,
     } = options;
+    const session = checkedSession(options.session);
     const allowed = scope(servers);
     // Resolved by the whole qualified name rather than by splitting it: `qualify` shortens names
     // past 64 characters, and the split of a shortened name is a tool its server never had.
@@ -2762,9 +2768,12 @@ export class McpPool {
     const results = this.results;
     // Not a `raw` call: what is kept is the text and the links, and the blocks are what that
     // caller wants.
+    // A server told the session may answer each session differently, so the session is part of the key.
+    const told = sessionParams(found.client?.getServerCapabilities()?.extensions, session)._meta;
+    const sessionKey = told === undefined ? "" : `\n${session}`;
     const key =
       results && !raw && safety.idempotent
-        ? `${found.serverId}\n${found.tool.name}\n${canonicalJson(args)}`
+        ? `${found.serverId}\n${found.tool.name}\n${canonicalJson(args)}${sessionKey}`
         : undefined;
     // After the refusals and the coercion, so a hit is never an answer to a run that may not
     // reach the tool, and two spellings of the same arguments are one entry.
@@ -2821,7 +2830,12 @@ export class McpPool {
         // question, is pushed past it.
         const requestTimeout = deadline ? LONGEST_TIMER_MS : timeoutMs;
         const request = client.callTool(
-          { name: found.tool.name, arguments: args },
+          {
+            name: found.tool.name,
+            arguments: args,
+            // Read per attempt: a redial may reach a server that now declares the extension, or no longer does.
+            ...sessionParams(client.getServerCapabilities()?.extensions, session),
+          },
           // Each field only when there is something to say: a `timeout: undefined` handed to the SDK is
           // not the same as none, depending on how it reads the field. Deliberately without
           // `resetTimeoutOnProgress`: a long call that reports progress is still cut off at this

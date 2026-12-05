@@ -169,6 +169,12 @@ content]`) rather than dropping it, but the rule is written per block type, not 
 an embedded text `resource` and a `resource_link`'s uri are answers the server did send, and a
 placeholder is where the model loses them for good.
 
+**A call's session reaches only a server that declared `com.cubicecho/session`.** `sessionParams` reads
+the extension off the connection's capabilities per attempt, since a redial may reach a server that
+changed its mind, and the cache key carries the session wherever it was sent: a server told the
+session may answer each one differently, so a hit across sessions would hand one conversation
+another's answer.
+
 ## What the pool reports
 
 **What the handshake already returned is reported, not re-fetched.** `instructions` and
