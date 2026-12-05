@@ -106,6 +106,7 @@ export {
   validateServerConfig,
   validateServers,
 } from "./servers.ts";
+export { SESSION_EXTENSION_ID } from "./session-extension.ts";
 export {
   createTransport,
   DEFAULT_KEEP_ALIVE_TIMEOUT_MS,

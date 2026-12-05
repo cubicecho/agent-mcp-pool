@@ -521,6 +521,16 @@ export interface CallOptions {
    * never for a name the model sent, which is the whole of what hiding is for.
    */
   hidden?: boolean;
+  /**
+   * The host's session — its conversation — that this call belongs to, for a server that groups its
+   * calls by one. Not the transport's `Mcp-Session-Id`, which the pool manages itself.
+   *
+   * Sent as `_meta["com.cubicecho/session"] = { id }`, and only to a server whose capabilities declare
+   * the `com.cubicecho/session` extension: a server that did not ask is never told which conversation
+   * a call is part of. An opaque id, 1 to 255 printable characters without spaces, trimmed; anything
+   * else throws a `TypeError` before the call is sent. Use a random id, never a name or an email.
+   */
+  session?: string;
 }
 
 /** What `runHooks` takes beyond the event and its context. */

@@ -77,6 +77,7 @@ Together they are the `clientInfo` of the MCP handshake, which is all a server l
 | Proxies MCP | [Raw clients](raw-clients.md) |
 | Answers failures over HTTP, or sets timeouts | [Failure and timeouts](failure-and-timeouts.md) |
 | Runs tools at points in a session | [Hooks](hooks.md) |
+| Tells servers which conversation a call is part of | [Sessions](sessions.md) |
 | Upgrades from 4.x | [Migrating to 5.0](migrating-to-5.md) |
 
 Read [common mistakes](common-mistakes.md) in every case: most of them fail silently.
