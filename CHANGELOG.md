@@ -1,3 +1,10 @@
+# [5.1.0](https://github.com/cubicecho/agent-mcp-pool/compare/v5.0.0...v5.1.0) (2026-12-05)
+
+
+### Features
+
+* name a call's session to servers that ask for it ([1676690](https://github.com/cubicecho/agent-mcp-pool/commit/167669065db0b0d91b28c6f4c5eb90f95dab5feb)), closes [cubicecho/mcp#3](https://github.com/cubicecho/mcp/issues/3)
+
 # [5.0.0](https://github.com/cubicecho/agent-mcp-pool/compare/v4.2.0...v5.0.0) (2026-12-04)
 
 
